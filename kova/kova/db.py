@@ -329,6 +329,43 @@ MIGRATIONS = [
         event TEXT NOT NULL,
         received_at TEXT NOT NULL
     );
+    """,    # 7: platform upgrade v2. Additive only; every existing row keeps working unchanged.
+    #    projects.source        'git' (default, every existing project) | 'upload' (ZIP / drag-and-drop)
+    #    projects.spa_fallback  static hosting: unknown extensionless paths serve index.html
+    #    deployments.artifact_digest  sha256 of the uploaded archive (static uploads only)
+    #    deployments.config_snapshot  JSON of the build settings this deployment was made with
+    #    outgoing_webhooks / outgoing_deliveries  signed event notifications to student URLs
+    """
+    ALTER TABLE projects ADD COLUMN source TEXT NOT NULL DEFAULT 'git';
+    ALTER TABLE projects ADD COLUMN spa_fallback INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE deployments ADD COLUMN artifact_digest TEXT NOT NULL DEFAULT '';
+    ALTER TABLE deployments ADD COLUMN config_snapshot TEXT NOT NULL DEFAULT '';
+    CREATE TABLE outgoing_webhooks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        secret_cipher TEXT NOT NULL,
+        events TEXT NOT NULL DEFAULT 'deploy.started,deploy.ready,deploy.failed',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        last_status TEXT NOT NULL DEFAULT '',
+        last_delivery_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_outhooks_project ON outgoing_webhooks(project_id);
+    CREATE TABLE outgoing_deliveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        webhook_id INTEGER NOT NULL REFERENCES outgoing_webhooks(id) ON DELETE CASCADE,
+        event TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        response_code INTEGER,
+        error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+    );
+    CREATE INDEX idx_outdeliv_hook ON outgoing_deliveries(webhook_id, id DESC);
     """,
 ]
 

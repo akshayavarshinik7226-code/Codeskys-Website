@@ -34,15 +34,37 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .forms import bp as forms_bp
     from .billing import bp as billing_bp
     from .tlsask import bp as tlsask_bp
+    from .statichost import bp as statichost_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
-                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp):
+                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, statichost_bp):
         app.register_blueprint(blueprint)
 
     # Job handlers register themselves on import; the worker needs them loaded.
     from . import engine  # noqa: F401
 
     _start_inline_worker(app)
+
+    @app.before_request
+    def static_site_host():
+        """<slug>.<STATIC_SITES_DOMAIN> serves that project's uploaded site (separate origin, no sandbox)."""
+        domain = app.config.get("STATIC_SITES_DOMAIN")
+        host = (request.host or "").split(":", 1)[0].lower()
+        if not domain or not host.endswith("." + domain) or request.method not in ("GET", "HEAD"):
+            return None
+        slug = host[: -len(domain) - 1]
+        if "." in slug:
+            return None
+        from .db import get_db
+        from .statichost import serve
+        db = get_db()
+        p = db.execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
+        d = db.execute("SELECT * FROM deployments WHERE id = ? AND status = 'ready' AND provider = 'static'",
+                       (p["current_deployment_id"],)).fetchone() if p and p["current_deployment_id"] else None
+        if d is None:
+            return ("No live site here.", 404, {"Content-Type": "text/plain; charset=utf-8"})
+        g.static_prefix = ""
+        return serve(app.config, p, d, request.path, sandbox=False)
 
     @app.before_request
     def bearer_token():
@@ -76,6 +98,13 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.after_request
     def security_headers(resp):
+        if "static_prefix" in g:
+            # An uploaded static site: its own (sandboxed) policy from kova.statichost stands; the
+            # dashboard's CSP would both break the site and drop the sandbox that isolates it.
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            return resp
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "same-origin"

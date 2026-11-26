@@ -35,7 +35,7 @@ STATIC_PORT = 8080
 
 _PATH = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 _FLAGS = re.compile(r"--(network|security|device)\b", re.I)
-PYTHON_FRAMEWORKS = {"flask", "django"}
+PYTHON_FRAMEWORKS = {"flask", "django", "fastapi", "streamlit", "gradio"}
 
 # SPA-friendly static server: unknown paths fall back to index.html, no server tokens.
 # Written inside single quotes so the shell leaves nginx's $uri alone.

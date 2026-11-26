@@ -305,11 +305,21 @@ def enqueue_deploy(conn, dep_id):
     return enqueue(conn, "deploy", {"deployment_id": dep_id}, dedupe_key=f"deploy:{dep_id}", max_attempts=3)
 
 
-def resolve_commit(project, branch, token=None):
-    """Real head commit when the provider is reachable, else a placeholder."""
-    c = latest_commit(project["repo_full_name"], branch, token=token)
+def resolve_commit(project, branch, token=None, *, required=False):
+    """Real head commit when the provider is reachable.
+
+    Otherwise a placeholder for the simulator — but never for a real build
+    (``required=True``): a made-up commit would only fail later inside the build
+    with a confusing error, so the deploy is refused up front instead.
+    """
+    provider = _col(project, "git_provider", "") or "github"
+    c = latest_commit(project["repo_full_name"], branch, token=token, provider=provider)
     if c:
         return c["sha"], c["message"]
+    if required:
+        raise CoolifyError(f"Could not read the latest commit of branch \"{branch}\" from "
+                           f"{provider.title()}. Check that the branch exists and the repository is public, "
+                           "then deploy again.")
     return secrets.token_hex(20), ""
 
 
@@ -499,6 +509,9 @@ def run_deployment(conn, app_config, payload, beat):
     try:
         if dep["provider"] == COOLIFY:
             _run_coolify(conn, app_config, dep, project, beat)
+        elif dep["provider"] == "static":
+            from .statichost import run_static
+            run_static(conn, app_config, dep, project, beat)
         else:
             _run_simulator(conn, app_config, dep, project, beat)
     except Cancelled:
@@ -549,6 +562,8 @@ def expire_deployment(conn, app_config, payload, beat):
             note = f"{note} Removal will be retried automatically."
     elif dep["provider"] == SIMULATOR:
         note = "Simulated deployment expired; it no longer serves."
+    elif dep["provider"] == "static":
+        note = "Static site expired; it no longer serves. Its files are removed by the retention policy."
     if revoked:
         note = f"{note} {revoked}"
     conn.execute("UPDATE deployments SET status='expired', stage='expired', expired_at=?, teardown_note=? "

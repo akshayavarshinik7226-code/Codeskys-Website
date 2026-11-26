@@ -1,4 +1,5 @@
 """Projects, deployments, environment variables, domains, deploy hooks and analytics."""
+import json
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -121,8 +122,19 @@ def _project_public(p, db=None, full=False):
     return out
 
 
+def config_snapshot(project) -> str:
+    """The build settings a deployment is made with (no secrets: env var *names* only)."""
+    keys = ("framework", "root_dir", "install_command", "build_command", "output_dir", "start_command", "port",
+            "node_version", "limits_memory", "limits_cpus", "ttl_hours", "branch", "source")
+    snap = {k: project[k] for k in keys if k in project.keys()}
+    db = get_db()
+    snap["env_keys"] = [r["key"] for r in db.execute(
+        "SELECT key FROM env_vars WHERE project_id = ? ORDER BY key", (project["id"],)).fetchall()]
+    return json.dumps(snap, sort_keys=True)
+
+
 def trigger_deployment(db, project, *, target="production", branch=None, trigger="manual", user_id=None,
-                       commit_sha=None, commit_message=None):
+                       commit_sha=None, commit_message=None, artifact_digest=""):
     """Create a deployment row and hand it to the durable queue.
 
     Shared by the API, the webhooks and the CI hook, so every path gets the same
@@ -131,28 +143,46 @@ def trigger_deployment(db, project, *, target="production", branch=None, trigger
     if project["is_paused"]:
         raise GitError("This project is paused. Resume it in Settings to deploy.")
     branch = branch or project["branch"]
+    provider = engine.active_provider(db, current_app.config)
+    if project["source"] == "upload":
+        # Uploaded sites are always static artifacts served by Codeskys; "deploy" republishes the last upload.
+        from .statichost import STATIC
+        provider = STATIC
+        if not artifact_digest:
+            prev = db.execute("SELECT artifact_digest, commit_message FROM deployments WHERE project_id = ? "
+                              "AND artifact_digest != '' AND (? = '' OR commit_sha = ?) ORDER BY id DESC LIMIT 1",
+                              (project["id"], commit_sha or "", commit_sha or "")).fetchone()
+            if prev is None:
+                raise GitError("Upload a ZIP of your site to deploy this project.")
+            artifact_digest = prev["artifact_digest"]
+        commit_sha = artifact_digest[:40]
+        commit_message = commit_message or "ZIP upload"
     if commit_sha is None:
         if current_app.config.get("GIT_LOOKUPS", True):
             token = token_for_project(db, project)
-            commit_sha, msg = engine.resolve_commit(project, branch, token=token)
+            try:
+                commit_sha, msg = engine.resolve_commit(project, branch, token=token,
+                                                        required=provider == engine.COOLIFY)
+            except engine.CoolifyError as exc:
+                raise GitError(str(exc)) from None
         else:
             commit_sha, msg = secrets.token_hex(20), ""
         commit_message = commit_message or msg or f"Deploy {branch}"
     number = db.execute("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM deployments WHERE project_id = ?",
                         (project["id"],)).fetchone()["n"]
-    provider = engine.active_provider(db, current_app.config)
     cur = db.execute(
         "INSERT INTO deployments (project_id, number, status, stage, target, branch, commit_sha, commit_message, "
-        "trigger, triggered_by, provider, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "trigger, triggered_by, provider, created_at, artifact_digest, config_snapshot) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (project["id"], number, "queued", "queued", target, branch, commit_sha, commit_message or "", trigger,
-         user_id, provider, utcnow()))
+         user_id, provider, utcnow(), artifact_digest or "", config_snapshot(project)))
     db.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (utcnow(), project["id"]))
     db.commit()
     dep_id = cur.lastrowid
     db.execute("INSERT INTO deploy_logs (deployment_id, ts, level, stage, line) VALUES (?,?,?,?,?)",
                (dep_id, utcnow(), "info", "queued",
                 f"Deployment #{number} queued ({trigger}, {target}, branch {branch}) on the "
-                f"{'live' if provider == engine.COOLIFY else 'simulator'} engine"))
+                f"{ {engine.COOLIFY: 'live', 'static': 'static hosting'}.get(provider, 'simulator') } engine"))
     db.commit()
     engine.enqueue_deploy(db, dep_id)
     return dep_id
@@ -179,7 +209,35 @@ def git_inspect():
             info = parse_repo(url)
             return jsonify(repo={**info, "default_branch": "main", "branches": ["main"], "framework": "static",
                                  "reachable": None, "description": ""})
-        return jsonify(repo=inspect_repo(url))
+        return jsonify(repo=inspect_repo(url, token=_user_token_for(url)))
+    except GitError as exc:
+        return err(str(exc), 422)
+
+
+def _user_token_for(url):
+    """The signed-in user's own token for this URL's provider, so private repos can be read."""
+    try:
+        provider = parse_repo(url)["provider"]
+    except GitError:
+        return None
+    if provider not in ("github", "gitlab"):
+        return None
+    return token_for(get_db(), account_for(get_db(), current_user()["id"], provider))
+
+
+@bp.get("/git/analyze")
+@login_required
+def git_analyze():
+    """Detect every app in a repository and how Codeskys would build it. Never runs repository code."""
+    from .gitinfo import analyze_remote
+    if rate_limit(get_db(), f"analyze:{current_user()['id']}", 20, 60):
+        return err("Too many repository analyses. Wait a minute and try again.", 429)
+    url = request.args.get("url", "")
+    branch = (request.args.get("branch") or "").strip()[:100] or None
+    if not current_app.config.get("GIT_LOOKUPS", True):
+        return err("Repository analysis is turned off on this server (KOVA_GIT_LOOKUPS=0).", 503)
+    try:
+        return jsonify(analysis=analyze_remote(url, branch=branch, token=_user_token_for(url)))
     except GitError as exc:
         return err(str(exc), 422)
 
@@ -287,6 +345,8 @@ def create_project():
     if git_provider not in ("github", "gitlab"):
         git_provider = "github" if repo["provider"] == "git" else repo["provider"]
     account = account_for(db, user["id"], git_provider) if git_provider in ("github", "gitlab") else None
+    if is_private and git_provider == "bitbucket":
+        return err("Private Bitbucket repositories are not supported yet. Make it public or use GitHub/GitLab.", 409)
     if is_private and account is None:
         return err(f"This repository is private. Connect your {git_provider.title()} account first.", 409)
 
@@ -450,6 +510,8 @@ def delete_project(slug):
             current_app.logger.warning("Coolify delete for project %s: %s", slug, note)
     db.execute("DELETE FROM projects WHERE id = ?", (p["id"],))
     db.commit()
+    from .statichost import remove_project
+    remove_project(current_app.config, p["id"])
     audit("project.deleted", actor_id=current_user()["id"], target=slug, ip=request.remote_addr)
     return jsonify(ok=True)
 
@@ -623,6 +685,11 @@ def promote(dep_id):
         except GitError as exc:
             return err(str(exc), 409)
         return jsonify(deployment_id=new_id, mode="rebuild")
+    if d["provider"] == "static":
+        from .statichost import artifact_dir
+        import os
+        if not os.path.isdir(artifact_dir(current_app.config, p["id"], d["id"])):
+            return err("This version was removed by the retention policy. Upload it again to restore it.", 409)
     db.execute("UPDATE projects SET current_deployment_id = ?, updated_at = ? WHERE id = ?", (d["id"], utcnow(), p["id"]))
     db.commit()
     audit("deploy.promoted", actor_id=current_user()["id"], target=f"#{d['number']}", project_id=p["id"])

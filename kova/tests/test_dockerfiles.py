@@ -24,8 +24,8 @@ def doc_with(inline):
 
 
 class Generation(unittest.TestCase):
-    def test_all_thirteen_framework_presets_generate_a_valid_dockerfile(self):
-        self.assertEqual(len(FRAMEWORK_IDS), 13)
+    def test_all_eighteen_framework_presets_generate_a_valid_dockerfile(self):
+        self.assertEqual(len(FRAMEWORK_IDS), 18)
         for fw in FRAMEWORK_IDS:
             with self.subTest(fw=fw):
                 text, port = dockerfiles.generate({"framework": fw})
