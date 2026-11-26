@@ -64,7 +64,7 @@ def check_url(url: str, allow_private: bool = False) -> str:
         raise HookError("That host name does not resolve.") from None
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
+        if (not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved
                 or ip.is_unspecified or (ip.version == 6 and ip.ipv4_mapped and not ip.ipv4_mapped.is_global)):
             raise HookError("Webhooks cannot be sent to private or internal addresses.")
     return url

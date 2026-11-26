@@ -44,7 +44,9 @@ def slugify(text: str) -> str:
 
 def _unique_slug(db, base):
     slug, n = base, 2
-    while db.execute("SELECT 1 FROM projects WHERE slug = ?", (slug,)).fetchone():
+    system = _system_domain(db)
+    while db.execute("SELECT 1 FROM projects WHERE slug = ?", (slug,)).fetchone() or \
+            db.execute("SELECT 1 FROM domains WHERE hostname = ?", (f"{slug}.{system}",)).fetchone():
         slug = f"{base}-{n}"
         n += 1
     return slug
@@ -1051,6 +1053,10 @@ def add_domain(slug):
     if not HOST_RE.match(host):
         return err("Enter a domain like www.example.com")
     db = get_db()
+    reserved = {_system_domain(db), current_app.config.get("SYSTEM_DOMAIN", "codeskys.com"),
+                current_app.config.get("STATIC_SITES_DOMAIN", "")} - {""}
+    if any(host == d or host.endswith("." + d) for d in reserved):
+        return err("Codeskys subdomains are assigned automatically; add a domain you own instead.", 422)
     if db.execute("SELECT 1 FROM domains WHERE hostname = ?", (host,)).fetchone():
         return err("That domain is already attached to a project.", 409)
     db.execute("INSERT INTO domains (project_id, hostname, status, verify_token, created_at) VALUES (?,?,?,?,?)",

@@ -297,3 +297,21 @@ class OtherStudentIsolation(PlatformCase):
         r = eve.post("/api/projects/s/upload", data={"file": (io.BytesIO(make_zip({"index.html": "y"})), "s.zip")},
                      headers={"X-CSRF-Token": token}, content_type="multipart/form-data")
         self.assertEqual(r.status_code, 404)
+
+
+class DomainSquatting(PlatformCase):
+    def test_system_subdomains_cannot_be_claimed_and_slugs_avoid_taken_hosts(self):
+        self.upgrade_student()
+        self.as_student()
+        self.create(deploy=False)
+        for host in ("future.codeskys.com", "codeskys.com", "a.b.codeskys.com"):
+            r = self.call("post", "/api/projects/web-app/domains", {"hostname": host})
+            self.assertEqual(r.status_code, 422, host)
+        # Even a hostname that predates the check cannot break project creation.
+        conn = self.app_conn()
+        conn.execute("INSERT INTO domains (project_id, hostname, status, verify_token, created_at) "
+                     "VALUES (1, 'future.codeskys.com', 'pending', 'x', '2026-01-01')")
+        conn.commit()
+        r = self.create(name="future", deploy=False)
+        self.assertEqual(r.status_code, 201, r.get_json())
+        self.assertEqual(r.get_json()["project"]["slug"], "future-2")

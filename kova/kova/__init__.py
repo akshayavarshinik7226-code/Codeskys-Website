@@ -18,6 +18,9 @@ def create_app(test_config: dict | None = None) -> Flask:
     if test_config:
         app.config.update(test_config)
 
+    # Refuse oversized bodies before Flask spools them to disk (ZIP uploads are the largest request).
+    if not app.config.get("MAX_CONTENT_LENGTH"):
+        app.config["MAX_CONTENT_LENGTH"] = (int(app.config.get("UPLOAD_MAX_MB", 50)) + 1) * 1024 * 1024
     dbmod.migrate(app.config["DATABASE"])
     from . import logsafety
     logsafety.configure(app.config)
@@ -147,6 +150,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         if request.path.startswith("/api/"):
             return jsonify(error="Not found."), 404
         return "Not found", 404
+
+    @app.errorhandler(413)
+    def too_large(_e):
+        return jsonify(error=f"The upload is larger than {app.config.get('UPLOAD_MAX_MB', 50)} MB."), 413
 
     @app.errorhandler(405)
     def not_allowed(_e):

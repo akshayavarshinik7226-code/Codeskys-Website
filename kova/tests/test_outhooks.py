@@ -139,3 +139,10 @@ class OutgoingWebhooks(PlatformCase):
         self.assertEqual(eve.delete("/api/projects/web-app/webhooks/1", headers={"X-CSRF-Token": tok}).status_code, 404)
         self.assertEqual(self.call("delete", "/api/projects/web-app/webhooks/1").status_code, 200)
         self.assertEqual(self.client.get("/api/projects/web-app/webhooks").get_json()["webhooks"], [])
+
+
+class SsrfExtra(PlatformCase):
+    def test_cgnat_and_body_limit(self):
+        with self.assertRaises(outhooks.HookError):
+            outhooks.check_url("https://100.64.1.1/x")
+        self.assertEqual(self.app.config["MAX_CONTENT_LENGTH"], 51 * 1024 * 1024)
