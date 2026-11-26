@@ -228,6 +228,23 @@ See `docs/ARCHITECTURE.md` for the data model, the state machine and the scaling
 - The queue polls once a second. Fine for a classroom; use Redis/RQ if you need thousands of jobs a minute.
 - Environment variable values are stored in plain text in the database (OAuth tokens are encrypted). Encrypt them too if the database is not already protected.
 
+## Platform upgrade v2 (November 2026)
+
+* **Upload a ZIP** (or drag and drop) — static sites served by Codeskys itself with atomic versions,
+  instant rollback, `_redirects`/`_headers`, SPA fallback, gzip, ETags and cache headers.
+* **Repository analysis** — every app in a repository (monorepos included): framework, package
+  manager, runtime version, commands, port, databases, required env vars, with honest "needs a
+  Dockerfile" answers for Go, Rust, PHP, Java, Ruby and .NET. New presets: FastAPI, Streamlit,
+  Gradio, NestJS, Vite. Public GitLab and Bitbucket repositories can now be built.
+* **Logs** — secrets redacted, search, level filter, download, and a plain-language diagnosis of
+  failed deployments.
+* **Outgoing webhooks** (signed), **scoped API tokens**, **CLI** (`cli/codeskys.py`), **OpenAPI**
+  at `/api/openapi.json`, versioned `/api/v1/…`.
+* **Admin → Platform → Server & capacity** — real CPU/RAM/disk, 24 h history, capacity estimates.
+
+Status of every requested feature: [`docs/UPGRADE_TRACKER.md`](docs/UPGRADE_TRACKER.md).
+Test suite: **387 tests (+387 subtests) passing** on 26 November 2026.
+
 ## Detailed feature status
 
 See [`docs/FEATURE_STATUS.md`](docs/FEATURE_STATUS.md) for the implemented/partial/not implemented matrix across all requested platform modules. The matrix distinguishes working local Codeskys functionality from features that still require provider integrations or runtime infrastructure.

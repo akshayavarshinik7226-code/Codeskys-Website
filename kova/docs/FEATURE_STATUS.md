@@ -1,5 +1,11 @@
 # Codeskys feature status — updated 6 November 2026
 
+> **26 November 2026 — platform upgrade v2.** The authoritative, per-feature matrix for the v2
+> upgrade (ZIP static hosting, repository analysis, GitLab/Bitbucket builds, log redaction and
+> diagnosis, outgoing webhooks, CLI, scoped tokens, OpenAPI, server metrics) is
+> [`UPGRADE_TRACKER.md`](UPGRADE_TRACKER.md). See also `FRAMEWORK_MATRIX.md`, `SECURITY_AUDIT_V2.md`,
+> `CAPACITY_AND_COST.md`, `RELEASE_V2.md` and `CLI.md`. The table below is the 6 November baseline.
+
 This matrix describes the current source code. A navigation item or configuration screen does not mean the connected third-party service is live.
 
 | Module | Current implementation | What is still required |
