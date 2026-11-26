@@ -624,15 +624,97 @@ def get_deployment(dep_id):
     if d is None:
         return err("Deployment not found.", 404)
     after = request.args.get("after", 0, type=int)
-    logs = get_db().execute("SELECT id, ts, level, stage, line FROM deploy_logs WHERE deployment_id = ? AND id > ? "
-                            "ORDER BY id LIMIT 2000", (dep_id, after)).fetchall()
+    logs = _safe_logs(d, p, after)
     user = get_db().execute("SELECT name FROM users WHERE id = ?", (d["triggered_by"],)).fetchone() \
         if d["triggered_by"] else None
-    return jsonify(deployment=_dep_public(d) | {"is_current": p["current_deployment_id"] == d["id"],
-                                                "triggered_by": user["name"] if user else None,
-                                                "project_slug": p["slug"], "project_name": p["name"],
-                                                "repo_url": p["repo_url"]},
-                   logs=[dict(r) for r in logs])
+    out = _dep_public(d) | {"is_current": p["current_deployment_id"] == d["id"],
+                            "triggered_by": user["name"] if user else None,
+                            "project_slug": p["slug"], "project_name": p["name"],
+                            "repo_url": p["repo_url"], "config": _snapshot(d)}
+    body = {"deployment": out, "logs": logs}
+    if d["status"] == "failed" and after == 0:
+        from .diagnose import diagnose
+        body["diagnosis"] = diagnose(_safe_logs(d, p, 0, limit=20000), d["error"] or "")
+    return jsonify(**body)
+
+
+def _snapshot(d):
+    try:
+        return json.loads(d["config_snapshot"]) if d["config_snapshot"] else None
+    except ValueError:
+        return None
+
+
+def _safe_logs(d, p, after=0, limit=2000, q="", level=""):
+    """Log lines with secrets redacted again at read time (older lines may predate a secret)."""
+    from .logsafety import project_secrets, redact
+    sql = "SELECT id, ts, level, stage, line FROM deploy_logs WHERE deployment_id = ? AND id > ?"
+    args = [d["id"], after]
+    if level in ("info", "warn", "error", "success"):
+        sql += " AND level = ?"
+        args.append(level)
+    sql += " ORDER BY id LIMIT ?"
+    args.append(limit)
+    secrets = project_secrets(get_db(), current_app.config, p["id"])
+    rows = []
+    for r in get_db().execute(sql, args).fetchall():
+        row = dict(r)
+        row["line"] = redact(row["line"], secrets)
+        if q and q.lower() not in row["line"].lower():
+            continue
+        rows.append(row)
+    return rows
+
+
+@bp.get("/deployments/<int:dep_id>/logs")
+@login_required
+def deployment_logs(dep_id):
+    """Searchable, filterable log. ``?q=text&level=error&after=<id>``; ``?download=1`` returns a text file."""
+    d, p = _load_deployment(dep_id)
+    if d is None:
+        return err("Deployment not found.", 404)
+    q = (request.args.get("q") or "")[:200]
+    rows = _safe_logs(d, p, request.args.get("after", 0, type=int), limit=20000, q=q,
+                      level=request.args.get("level", ""))
+    if request.args.get("download"):
+        text = "\n".join(f"{r['ts']} [{r['level']}] [{r['stage']}] {r['line']}" for r in rows) + "\n"
+        return current_app.response_class(text, mimetype="text/plain", headers={
+            "Content-Disposition": f'attachment; filename="{p["slug"]}-deploy-{d["number"]}.log"'})
+    return jsonify(logs=rows, count=len(rows))
+
+
+@bp.get("/deployments/<int:dep_id>/diagnosis")
+@login_required
+def deployment_diagnosis(dep_id):
+    from .diagnose import diagnose
+    d, p = _load_deployment(dep_id)
+    if d is None:
+        return err("Deployment not found.", 404)
+    return jsonify(status=d["status"], diagnosis=diagnose(_safe_logs(d, p, 0, limit=20000), d["error"] or ""))
+
+
+@bp.get("/deployments/<int:a_id>/compare/<int:b_id>")
+@login_required
+def compare_deployments(a_id, b_id):
+    """What changed between two deployments of the same project: commit, settings and env var names."""
+    a, pa = _load_deployment(a_id)
+    b, pb = _load_deployment(b_id)
+    if a is None or b is None or pa["id"] != pb["id"]:
+        return err("Both deployments must exist and belong to the same project.", 404)
+    sa, sb = _snapshot(a) or {}, _snapshot(b) or {}
+    changes = []
+    for key in sorted(set(sa) | set(sb)):
+        if key == "env_keys":
+            continue
+        if sa.get(key) != sb.get(key):
+            changes.append({"setting": key, "from": sa.get(key), "to": sb.get(key)})
+    ea, eb = set(sa.get("env_keys") or []), set(sb.get("env_keys") or [])
+    return jsonify(
+        a=_dep_public(a), b=_dep_public(b), settings_changed=changes,
+        env_added=sorted(eb - ea), env_removed=sorted(ea - eb),
+        commit_changed=a["commit_sha"] != b["commit_sha"],
+        snapshots_available=bool(sa) and bool(sb),
+        duration_ms_delta=(b["duration_ms"] or 0) - (a["duration_ms"] or 0) if a["duration_ms"] and b["duration_ms"] else None)
 
 
 @bp.post("/deployments/<int:dep_id>/cancel")

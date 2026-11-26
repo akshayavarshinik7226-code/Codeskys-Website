@@ -19,6 +19,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.config.update(test_config)
 
     dbmod.migrate(app.config["DATABASE"])
+    from . import logsafety
+    logsafety.configure(app.config)
     app.teardown_appcontext(dbmod.close_db)
     _bootstrap_admin(app)
 
@@ -35,9 +37,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .billing import bp as billing_bp
     from .tlsask import bp as tlsask_bp
     from .statichost import bp as statichost_bp
+    from .outhooks import bp as outhooks_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
-                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, statichost_bp):
+                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, statichost_bp, outhooks_bp):
         app.register_blueprint(blueprint)
 
     # Job handlers register themselves on import; the worker needs them loaded.
