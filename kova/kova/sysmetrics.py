@@ -150,7 +150,8 @@ def capacity(h, p):
     per_cpu = float(cfg.get("BUILD_CPUS", "0.5") or 0.5)
     usable = max(0, mem - RESERVED_BYTES)
     static_count = p["live_by_engine"].get("static", 0)
-    avg_site = (p["storage"]["static_artifacts_bytes"] / static_count) if static_count else 5 * 1024 * 1024
+    # Measured average, but never below 5 MB: a handful of tiny test sites would otherwise promise millions.
+    avg_site = max(5 * 1024 * 1024, (p["storage"]["static_artifacts_bytes"] / static_count) if static_count else 0)
     free = (h.get("disk") or {}).get("free_bytes") or 0
     builds = max(1, min(max(1, cores - 1), usable // BUILD_BYTES)) if usable else 0
     return {
@@ -165,7 +166,8 @@ def capacity(h, p):
             f"{per_cpu} CPU; 'typical' assumes {TYPICAL_APP_BYTES // 1024 ** 2} MB actually in use.",
             f"A build peaks at about {BUILD_BYTES // 1024 ** 2} MB RAM and one CPU core; one core stays free.",
             f"Static sites need no container and no RAM while idle; disk estimate uses "
-            f"{avg_site / 1024 ** 2:.1f} MB per site and keeps 20% of the disk free.",
+            f"{avg_site / 1024 ** 2:.1f} MB per site (earlier versions kept for rollback add to this) and "
+            "keeps 20% of the disk free. The real limits for static sites are request throughput and bandwidth.",
             "These are planning estimates for this one server. Measure under real load before admitting a cohort.",
         ],
     }

@@ -34,5 +34,17 @@ window.Api = (function () {
     patch: (p, b) => request("PATCH", p, b || {}),
     del: (p, b) => request("DELETE", p, b || {}),
     init: () => request("GET", "/api/auth/me"),
+    // Multipart upload (ZIP). Same CSRF + error handling as JSON calls.
+    upload: async (path, formData) => {
+      let res;
+      try {
+        res = await fetch(path, { method: "POST", body: formData, credentials: "same-origin",
+          headers: { Accept: "application/json", "X-CSRF-Token": csrf } });
+      } catch (_) { throw new Error("Network error. Check your connection and try again."); }
+      let data = {};
+      try { data = await res.json(); } catch (_) {}
+      if (!res.ok) { const e = new Error((data && data.error) || "Upload failed."); e.status = res.status; throw e; }
+      return data;
+    },
   };
 })();

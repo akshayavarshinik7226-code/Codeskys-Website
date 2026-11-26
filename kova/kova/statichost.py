@@ -313,8 +313,9 @@ def run_static(conn, app_config, dep, project, beat):
         _finish(conn, dep, project, "failed", error=str(exc))
         return
     _set(conn, dep_id, stage="deploying")
-    _log(conn, dep_id, f"Published {summary['files']} files ({summary['bytes'] / 1024:.0f} KB) from "
-                       f"\"{summary['publish_dir']}\"; {summary['compressed']} precompressed with gzip",
+    where = "the top-level folder" if summary["publish_dir"] == "." else f"\"{summary['publish_dir']}\""
+    _log(conn, dep_id, f"Published {summary['files']} file(s) ({summary['bytes'] / 1024:.1f} KB) from {where}; "
+                       f"{summary['compressed']} precompressed with gzip",
          stage="deploying")
     if summary["redirects"] or summary["header_rules"]:
         _log(conn, dep_id, f"Applied {summary['redirects']} redirect rule(s) and {summary['header_rules']} "

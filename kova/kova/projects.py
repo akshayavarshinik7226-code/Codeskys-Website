@@ -98,6 +98,8 @@ def _project_public(p, db=None, full=False):
         "github_app_installation": bool(p["github_installation_id"]),
     }
     out["app_state"] = p["app_state"] or None
+    out["source"] = p["source"]
+    out["spa_fallback"] = bool(p["spa_fallback"])
     out["ttl_hours"] = p["ttl_hours"]
     if full:
         out.update({k: p[k] for k in ("root_dir", "install_command", "build_command", "output_dir", "start_command",
@@ -443,7 +445,7 @@ def update_project(slug):
         except (TypeError, ValueError, AssertionError):
             return err("Port must be between 1 and 65535.")
         updates["port"] = port
-    for flag in ("auto_deploy", "preview_deploys", "is_paused"):
+    for flag in ("auto_deploy", "preview_deploys", "is_paused", "spa_fallback"):
         if flag in data:
             updates[flag] = 1 if data[flag] else 0
     if "ttl_hours" in data:
