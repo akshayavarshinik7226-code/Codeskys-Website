@@ -51,12 +51,19 @@ def change_password():
 
 # ---------------------------------------------------------------- tokens
 
+# full   — everything the user can do in the dashboard
+# deploy — read everything, and trigger/cancel/redeploy/rollback/upload deployments; nothing else
+# read   — GET requests only
+TOKEN_SCOPES = {"full": "Full access", "deploy": "Read + deploy", "read": "Read only"}
+DEPLOY_WRITE = ("/deploy", "/redeploy", "/promote", "/cancel", "/upload")
+
 @bp.get("/tokens")
 @login_required
 def list_tokens():
     rows = get_db().execute("SELECT * FROM api_tokens WHERE user_id = ? ORDER BY id DESC", (current_user()["id"],)).fetchall()
     return jsonify(tokens=[{"id": r["id"], "name": r["name"], "prefix": r["prefix"], "created_at": r["created_at"],
-                            "last_used_at": r["last_used_at"], "expires_at": r["expires_at"]} for r in rows])
+                            "last_used_at": r["last_used_at"], "expires_at": r["expires_at"],
+                            "scope": r["scope"]} for r in rows], scopes=list(TOKEN_SCOPES))
 
 
 @bp.post("/tokens")
@@ -73,11 +80,14 @@ def create_token():
             expires = (datetime.now(timezone.utc) + timedelta(days=int(days))).isoformat(timespec="seconds")
         except (TypeError, ValueError):
             return jsonify(error="Expiry must be a number of days."), 400
+    scope = str(data.get("scope") or "full")
+    if scope not in TOKEN_SCOPES:
+        return jsonify(error="Scope must be one of: " + ", ".join(TOKEN_SCOPES)), 400
     raw = "kova_" + secrets.token_urlsafe(32)
     db = get_db()
     user = current_user()
-    db.execute("INSERT INTO api_tokens (user_id, name, prefix, token_hash, created_at, expires_at) VALUES (?,?,?,?,?,?)",
-               (user["id"], name, raw[:12], token_hash(raw), utcnow(), expires))
+    db.execute("INSERT INTO api_tokens (user_id, name, prefix, token_hash, created_at, expires_at, scope) "
+               "VALUES (?,?,?,?,?,?,?)", (user["id"], name, raw[:12], token_hash(raw), utcnow(), expires, scope))
     db.commit()
     audit("token.created", actor_id=user["id"], target=name)
     return jsonify(token=raw, tokens=list_tokens().get_json()["tokens"]), 201

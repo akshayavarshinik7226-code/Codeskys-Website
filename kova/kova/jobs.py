@@ -205,6 +205,8 @@ def sweep(conn, app_config):
 
     from .ratelimit import prune
     prune(conn)
+    from .sysmetrics import maybe_sample
+    maybe_sample(conn, app_config)
 
     # A build whose job vanished (killed mid-write, or a job that was purged) must not
     # sit in 'building' forever.

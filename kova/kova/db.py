@@ -340,6 +340,8 @@ MIGRATIONS = [
     ALTER TABLE projects ADD COLUMN spa_fallback INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE deployments ADD COLUMN artifact_digest TEXT NOT NULL DEFAULT '';
     ALTER TABLE deployments ADD COLUMN config_snapshot TEXT NOT NULL DEFAULT '';
+    -- api_tokens.scope: 'full' (every existing token, unchanged) | 'deploy' | 'read'
+    ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'full';
     CREATE TABLE outgoing_webhooks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -366,6 +368,18 @@ MIGRATIONS = [
         delivered_at TEXT
     );
     CREATE INDEX idx_outdeliv_hook ON outgoing_deliveries(webhook_id, id DESC);
+    CREATE TABLE metrics_samples (
+        ts TEXT PRIMARY KEY,
+        cpu_percent REAL,
+        load1 REAL,
+        mem_used_bytes INTEGER,
+        mem_total_bytes INTEGER,
+        disk_used_bytes INTEGER,
+        disk_total_bytes INTEGER,
+        live_deployments INTEGER,
+        building INTEGER,
+        queue_depth INTEGER
+    );
     """,
 ]
 

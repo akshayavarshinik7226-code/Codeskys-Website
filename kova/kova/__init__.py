@@ -38,10 +38,13 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .tlsask import bp as tlsask_bp
     from .statichost import bp as statichost_bp
     from .outhooks import bp as outhooks_bp
+    from .sysmetrics import bp as sysmetrics_bp
+    from .apidocs import VersionPrefix, bp as apidocs_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
-                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, statichost_bp, outhooks_bp):
+                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, statichost_bp, outhooks_bp, sysmetrics_bp, apidocs_bp):
         app.register_blueprint(blueprint)
+    app.wsgi_app = VersionPrefix(app.wsgi_app)
 
     # Job handlers register themselves on import; the worker needs them loaded.
     from . import engine  # noqa: F401
@@ -80,6 +83,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         row = db.execute("SELECT * FROM api_tokens WHERE token_hash = ?", (token_hash(header[7:].strip()),)).fetchone()
         if row is None or (row["expires_at"] and row["expires_at"] < utcnow()):
             return jsonify(error="Invalid or expired API token."), 401
+        scope = row["scope"] if "scope" in row.keys() else "full"
+        if scope != "full":
+            from .account import DEPLOY_WRITE
+            writes = request.method not in SAFE_METHODS
+            if request.path.startswith(("/api/admin", "/api/tokens", "/api/account", "/api/billing")) \
+                    or request.path.rstrip("/") == "/api/projects/upload" or (
+                    writes and (scope == "read" or not request.path.rstrip("/").endswith(DEPLOY_WRITE))):
+                return jsonify(error=f"This API token has the '{scope}' scope and cannot do that."), 403
         db.execute("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", (utcnow(), row["id"]))
         db.commit()
         g.token_uid = row["user_id"]
