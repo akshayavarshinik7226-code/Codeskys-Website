@@ -149,3 +149,26 @@ Additive only; no existing page, button or workflow was removed or renamed:
 8. Uploaded sites (the student's own pages, not the dashboard): a `_redirects` / `_headers` file is now honoured,
    `/about` serves `about.html` when it exists, and content-hashed assets are cached for a year. Sites without
    those files behave as before (test `test_a_site_without_rule_files_behaves_as_before`).
+
+## Session report — 28 Nov 2026 (session 8c651f0f)
+
+Commits on `feature/platform-upgrade-v3` (local only, not pushed): `b0d2ec3` baseline of the live tree,
+`31b0afe` reconciled V2 merge + security fixes, `7fa17ef` `_redirects`/`_headers` on live sites,
+`f021b40` tracker. Packages in `C:\Users\aksha\Downloads` (built from `f021b40`, base `origin/main` @ `690bd96`):
+
+| File | sha256 |
+|---|---|
+| `codeskys-upgrade-v3.bundle` (`git bundle verify` OK; prerequisites are on GitHub) | `191c99f5cc61405ddeb87614fab2d9a35e69777be0cb2692b5b432e5958ad52a` |
+| `codeskys-upgrade-v3.patch` (`git apply --check` clean on `origin/main`) | `a689a3154399f32290155b04795cb1374025aec7f96a97f63a8c948949d488f0` |
+| `codeskys-kova-v3.zip` (`git archive`; no `instance/`, `.env` or database) | `b719710051b03670e6327ee5f152d07d28984d801894ad8520eecbc9aa7c3ebb` |
+
+Matrix above: 34 rows — 16 IMPLEMENTED AND VERIFIED, 4 IMPLEMENTED BUT NOT LIVE VERIFIED, 5 PARTIALLY
+IMPLEMENTED, 9 NOT IMPLEMENTED. Rows are grouped unevenly (one row covers §38–§53), so no completion
+percentage is given; split the rows per requirement before computing one. New this session: 3 security fixes
+(webhook DNS rebinding, unpinned/traversal build contexts, open redirect for live sites), live-site rules, 5
+bug fixes found while verifying V2. **Production verification: none** — nothing was released, and Docker
+Desktop was not running, so no real framework build ran this session (the last real runs are the 19 Nov
+local E2E 46/46 and staging runs, before the V2 merge).
+
+Release gate (owner approval needed, in order): visual browser check → staging image of this branch → the
+19 Nov E2E set on staging → website + gateway release (the gateway carries the build-context fix).
