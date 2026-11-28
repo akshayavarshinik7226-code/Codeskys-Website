@@ -21,6 +21,7 @@ from flask import Blueprint, current_app, jsonify, redirect, request, session
 from .auth import current_user, login_required
 from .crypto import EncryptionError, secrets_for
 from .db import audit, get_db, utcnow
+from .gitinfo import EMPTY_REPO, GitError, list_branches
 from .ratelimit import rate_limit
 
 bp = Blueprint("providers", __name__, url_prefix="/api/git")
@@ -327,13 +328,24 @@ def repos(provider):
     return jsonify(repos=items, provider=provider, username=acc["username"])
 
 
+MAX_REPO_PAGES = 5                           # 100 a page, most recently updated first
+
+
 def _github_repos(token, query):
-    r = requests.get("https://api.github.com/user/repos", timeout=20, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "Codeskys-Deploy"},
-        params={"per_page": 100, "sort": "updated", "affiliation": "owner,collaborator,organization_member"})
-    r.raise_for_status()
+    found = []
+    for page in range(1, MAX_REPO_PAGES + 1):
+        r = requests.get("https://api.github.com/user/repos", timeout=20, headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            "User-Agent": "Codeskys-Deploy"},
+            params={"per_page": 100, "page": page, "sort": "updated",
+                    "affiliation": "owner,collaborator,organization_member"})
+        r.raise_for_status()
+        batch = r.json() if isinstance(r.json(), list) else []
+        found += batch
+        if len(batch) < 100:
+            break
     out = []
-    for repo in r.json():
+    for repo in found:
         if query and query.lower() not in repo["full_name"].lower():
             continue
         out.append({"external_id": str(repo["id"]), "full_name": repo["full_name"], "name": repo["name"],
@@ -348,14 +360,20 @@ def _gitlab_repos(token, query):
     params = {"membership": "true", "per_page": 100, "order_by": "last_activity_at", "simple": "true"}
     if query:
         params["search"] = query
-    r = requests.get("https://gitlab.com/api/v4/projects", timeout=20,
-                     headers={"Authorization": f"Bearer {token}"}, params=params)
-    r.raise_for_status()
+    found = []
+    for page in range(1, MAX_REPO_PAGES + 1):
+        r = requests.get("https://gitlab.com/api/v4/projects", timeout=20,
+                         headers={"Authorization": f"Bearer {token}"}, params=params | {"page": page})
+        r.raise_for_status()
+        batch = r.json() if isinstance(r.json(), list) else []
+        found += batch
+        if len(batch) < 100:
+            break
     return [{"external_id": str(p["id"]), "full_name": p["path_with_namespace"], "name": p["name"],
              "url": p["web_url"], "private": p.get("visibility") != "public",
              "default_branch": p.get("default_branch") or "main",
              "description": p.get("description") or "", "language": None,
-             "updated_at": p.get("last_activity_at")} for p in r.json()]
+             "updated_at": p.get("last_activity_at")} for p in found]
 
 
 @bp.get("/<provider>/branches")
@@ -370,23 +388,11 @@ def branches(provider):
     acc = account_for(conn, current_user()["id"], provider)
     token = token_for(conn, acc) if acc else None
     try:
-        if provider == "github":
-            r = requests.get(f"https://api.github.com/repos/{full_name}/branches", timeout=15, headers={
-                "Authorization": f"Bearer {token}" if token else "", "Accept": "application/vnd.github+json",
-                "User-Agent": "Codeskys-Deploy"}, params={"per_page": 100})
-            if r.status_code == 404:
-                return err("Repository not found, or the connected account cannot see it.", 404)
-            r.raise_for_status()
-            names = [b["name"] for b in r.json()]
-        else:
-            r = requests.get(
-                f"https://gitlab.com/api/v4/projects/{quote(full_name, safe='')}/repository/branches",
-                timeout=15, headers={"Authorization": f"Bearer {token}"} if token else {},
-                params={"per_page": 100})
-            if r.status_code == 404:
-                return err("Project not found, or the connected account cannot see it.", 404)
-            r.raise_for_status()
-            names = [b["name"] for b in r.json()]
+        found = list_branches(full_name, provider, token, timeout=15)
+    except GitError as exc:
+        return err(str(exc), 404 if "not found" in str(exc) else 502)
     except requests.RequestException as exc:
         return err(f"Could not reach {PROVIDERS[provider]['label']}: {exc.__class__.__name__}", 502)
-    return jsonify(branches=names)
+    # Default branch first; "empty" (no commits yet) lets the form say so instead of showing nothing.
+    return jsonify(branches=found["branches"], default_branch=found["default_branch"], empty=found["empty"],
+                   reason=EMPTY_REPO if found["empty"] else "")

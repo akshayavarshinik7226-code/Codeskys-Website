@@ -43,6 +43,30 @@ volumes:
   pgdata:
 """
 FILES = {"web/Dockerfile", "api/Dockerfile", "docker-compose.yml"}
+# vishesh1603/PulseIQ-ETL, trimmed: the Streamlit dashboard gets app.py only from the ".:/app" mount.
+PULSEIQ = """
+services:
+  warehouse:
+    image: postgres:16
+    environment: { POSTGRES_USER: pulseiq, POSTGRES_PASSWORD: pulseiq, POSTGRES_DB: pulseiq }
+    volumes: [warehouse_data:/var/lib/postgresql/data, ./sql/001_schema.sql:/docker-entrypoint-initdb.d/001.sql:ro]
+  etl:
+    build: .
+    depends_on: { warehouse: { condition: service_healthy } }
+    volumes: [./data:/app/data]
+  superset:
+    build: { context: ./superset, dockerfile: Dockerfile }
+    ports: ["8088:8088"]
+  dashboard:
+    build: .
+    command: ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    ports: ["8501:8501"]
+    depends_on: { warehouse: { condition: service_healthy } }
+    volumes: [".:/app"]
+volumes:
+  warehouse_data:
+"""
+PULSEIQ_DOCKERFILE = 'FROM python:3.12-slim\nWORKDIR /app\nCOPY requirements.txt .\nCOPY src ./src\nCMD ["python", "-m", "etl"]\n'
 CTX = "https://github.com/acme/web-app.git#" + "a" * 40
 
 
@@ -66,7 +90,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(api["environment"]["WEB_URL"], "http://app:3000")         # renamed reference
         self.assertEqual(api["depends_on"], {"db": "service_healthy"})         # the condition is kept
         self.assertEqual(generated()["services"]["app"]["depends_on"], {"api": {"condition": "service_started"}})
-        self.assertTrue(any("./api -> /code" in w for w in p["warnings"]))
+        self.assertEqual(api["source_mount"], "/code")          # its own folder: copied in, not dropped
         worker = next(s for s in p["services"] if s["name"] == "worker")
         self.assertEqual(worker["command"], "python worker.py --queue ${QUEUE}")
 
@@ -94,7 +118,8 @@ class PlanTests(unittest.TestCase):
             "host network": "services:\n  app:\n    build: .\n    ports: ['80']\n    network_mode: host\n",
             "docker socket": "services:\n  app:\n    build: .\n    ports: ['80']\n    volumes: ['/var/run/docker.sock:/var/run/docker.sock']\n",
             "cap_add": "services:\n  app:\n    build: .\n    ports: ['80']\n    cap_add: [NET_ADMIN]\n",
-            "extra_hosts": "services:\n  app:\n    build: .\n    ports: ['80']\n    extra_hosts: ['h:host-gateway']\n",
+            # host-gateway-only aliases are dropped instead (test_extra_hosts.py); any other entry is refused
+            "extra_hosts": "services:\n  app:\n    build: .\n    ports: ['80']\n    extra_hosts: ['h:10.0.0.5']\n",
             "juice shop": "services:\n  app:\n    build: .\n    ports: ['80']\n  lab:\n    image: bkimminich/juice-shop\n",
             "dvwa": "services:\n  app:\n    build: .\n    ports: ['80']\n  lab:\n    image: vulnerables/web-dvwa\n",
             "other image": "services:\n  app:\n    build: .\n    ports: ['80']\n  proxy:\n    image: nginx:latest\n",
@@ -131,6 +156,42 @@ class PlanTests(unittest.TestCase):
         tamper(lambda d: d["services"]["api"].update(cap_drop=[]))
         tamper(lambda d: d.update(networks={"host": {"external": True}}))
         tamper(lambda d: d["services"].pop("app"))
+
+    def test_a_service_running_its_mounted_folder_gets_the_folder_copied_in(self):
+        # PulseIQ-ETL: the dashboard runs app.py, which its Dockerfile never copies; ".:/app" provided it.
+        p = plan(parse(PULSEIQ), {"Dockerfile", "superset/Dockerfile", "app.py"})
+        app = next(s for s in p["services"] if s["name"] == "app")
+        self.assertEqual((p["public"], app["source_mount"]), ("dashboard", "/app"))
+        etl = next(s for s in p["services"] if s["name"] == "etl")
+        self.assertNotIn("source_mount", etl)                  # ./data is not its build context
+        self.assertIn("etl: the mount data -> /app/data is not used", " ".join(p["warnings"]))
+        staged = plan(parse("services:\n  web:\n    build: { context: ., target: dev }\n    ports: ['80']\n"
+                            "    volumes: ['.:/srv']\n"), {"Dockerfile"})
+        self.assertNotIn("source_mount", staged["services"][0])     # the copy would land in the last stage
+        outside = plan(parse("services:\n  web:\n    build: .\n    ports: ['80']\n    volumes: ['../x:/srv']\n"),
+                       {"Dockerfile"})
+        self.assertNotIn("source_mount", outside["services"][0])
+
+    def test_only_the_codeskys_copy_may_extend_a_students_dockerfile(self):
+        def doc(inline):
+            d = copy.deepcopy(generated())
+            d["services"]["api"]["build"] = {"context": d["services"]["api"]["build"]["context"],
+                                             "dockerfile_inline": composegen.compose_escape(inline)}
+            return d
+        good = composegen.source_mount_dockerfile("FROM python:3.12\nARG V=$HOME\nRUN pip install x\n", "/code")
+        self.assertTrue(good.endswith(f"{composegen.SOURCE_MOUNT_MARK}\nCOPY . /code\n"))
+        composegen.assert_safe_service(doc(good))
+        for bad in (good + "RUN true\n",                                        # something after the copy
+                    good.replace("COPY . /code", "COPY . /../x y"),
+                    "FROM python:3.12\nRUN --network=host true\n" + good.split("\n", 1)[1],
+                    "FROM python:3.12\n"):                                     # no Codeskys copy at all
+            with self.subTest(bad=bad[-40:]), self.assertRaises(composegen.ComposeError):
+                composegen.assert_safe_service(doc(bad))
+        unescaped = doc(good)
+        unescaped["services"]["api"]["build"]["dockerfile_inline"] = good
+        with self.assertRaises(composegen.ComposeError):
+            composegen.assert_safe_service(unescaped)
+        self.assertIsNone(composegen.source_mount_dockerfile("RUN true\n" * 3000, "/app"))
 
     def test_the_gateway_checks_every_build_context(self):
         cfg = {"project_uuid": "p", "server_uuid": "s", "destination_uuid": "d", "environment_name": "production",
@@ -428,12 +489,11 @@ class ComposeDeploymentTests(CoolifyCase):
     def test_the_create_form_proposes_the_app_in_a_folder(self):
         from kova import gitinfo
         self._devops_demo()
-        result = {"default_branch": "main", "root_dir": "", "framework": "docs", "private": False}
-        with mock.patch("kova.gitinfo.branch_head", return_value="a" * 40), \
-                mock.patch("kova.buildpolicy.repository_files", return_value=set(self.repo)), \
+        result = {"default_branch": "main", "root_dir": "", "framework": "auto", "private": False}
+        with mock.patch("kova.buildpolicy.repository_files", return_value=set(self.repo)), \
                 mock.patch("kova.buildpolicy.fetch_file", side_effect=lambda u, s, p, **k: self.repo.get(p)):
-            gitinfo._detect_in_folder({"full_name": "acme/demo"}, result)
-        self.assertEqual((result["framework"], result["root_dir"]), ("compose", "forgeops"))
+            self.assertTrue(gitinfo._classify({"full_name": "acme/demo"}, result, "a" * 40))
+        self.assertEqual((result["framework"], result["root_dir"], result["detected"]), ("compose", "forgeops", True))
 
     def test_a_database_without_a_password_is_refused_with_the_fix(self):
         with self.assertRaises(ComposePlanError) as ctx:
@@ -462,6 +522,22 @@ class ComposeDeploymentTests(CoolifyCase):
         self.assertEqual(d["status"], "failed")
         self.assertIn("The repository juice-shop/juice-shop is an intentionally vulnerable", d["error"])
         self.assertNotIn(("POST", "/services"), paths(fake))
+
+    def test_a_dashboard_that_runs_its_mounted_folder_deploys_with_its_files(self):
+        self.repo = {"docker-compose.yml": PULSEIQ, "Dockerfile": PULSEIQ_DOCKERFILE,
+                     "superset/Dockerfile": SAFE_DOCKERFILE, "app.py": "import streamlit"}
+        fake = FakeCoolify()
+        d = self.deploy_with(fake, framework="compose")
+        self.assertEqual(d["status"], "ready", d)
+        doc = compose_sent(fake)
+        self.assertEqual(set(doc["services"]), {"app", "etl", "warehouse"})       # superset: a separate tool
+        inline = doc["services"]["app"]["build"]["dockerfile_inline"]
+        self.assertTrue(inline.startswith("FROM python:3.12-slim\n"))
+        self.assertTrue(inline.endswith("\nCOPY . /app\n"))
+        self.assertEqual(doc["services"]["etl"]["build"]["dockerfile"], "Dockerfile")   # it mounts ./data only
+        self.assertEqual(doc["services"]["app"]["expose"], ["8501"])
+        self.assertNotIn("volumes", doc["services"]["app"])
+        self.assertIn("dashboard mounts its folder at /app", " ".join(self.logs(d["id"])))
 
     def test_a_service_dockerfile_asking_for_host_networking_is_refused(self):
         self.repo["api/Dockerfile"] = "FROM python:3.12\nRUN --network=host true\n"

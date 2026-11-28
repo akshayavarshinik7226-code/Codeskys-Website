@@ -151,14 +151,46 @@ class CheckTests(unittest.TestCase):
                                         "is_literal": True}]})
 
 
+MARK = "Managed by Codeskys - project {} ({}). Do not edit."
+STG_UUID, BARE_UUID, NEW_UUID = "stg1234abcd5678", "bare1234abcd567", "new1234abcd5678"
+# Shapes of the installed Coolify 4.7.5 answers: GET /projects/{uuid}/environments -> [{id, name, uuid}],
+# GET /services[/{uuid}] -> services with environment_id and description (id is hidden).
+ENVIRONMENTS = [{"id": 1, "name": "production", "uuid": "envprod1"}, {"id": 2, "name": "staging", "uuid": "envstg1"}]
+SERVICES = {UUID: {"uuid": UUID, "environment_id": 1, "description": MARK.format(3, "web-app")},
+            STG_UUID: {"uuid": STG_UUID, "environment_id": 2, "description": MARK.format(9, "stg-app")},
+            BARE_UUID: {"uuid": BARE_UUID, "environment_id": 1, "description": "made by hand"}}
+
+
 class _Upstream(BaseHTTPRequestHandler):
     seen = []
+    redirect = False
 
     def _any(self):
         n = int(self.headers.get("Content-Length") or 0)
         type(self).seen.append((self.command, self.path, self.headers.get("Authorization"), self.rfile.read(n)))
-        out = json.dumps({"ok": True, "path": self.path}).encode()
-        self.send_response(201 if self.command == "POST" else 200)
+        status, out = (201 if self.command == "POST" else 200), {"ok": True, "path": self.path}
+        path = self.path.split("?")[0]
+        if path == "/api/v1/version" and type(self).redirect:
+            self.send_response(302)
+            self.send_header("Location", "/steal")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == f"/api/v1/projects/{CFG['project_uuid']}/environments":
+            out = ENVIRONMENTS
+        elif path == "/api/v1/services" and self.command == "GET":
+            out = list(SERVICES.values())
+        elif path == "/api/v1/services" and self.command == "POST":
+            out = {"uuid": NEW_UUID, "domains": []}
+        elif path == "/api/v1/projects":
+            out = [{"uuid": CFG["project_uuid"], "name": "codeskys-students"}, {"uuid": "otherproj1", "name": "rag chatbot"}]
+        elif path == "/api/v1/security/keys":
+            out = [{"uuid": "key1", "name": "deploy", "private_key": "-----BEGIN PRIVATE KEY-----x"}]
+        elif path.startswith("/api/v1/services/") and self.command == "GET" and path.count("/") == 4:
+            item = SERVICES.get(path.rsplit("/", 1)[1])
+            status, out = (200, item) if item else (404, {"message": "Service not found."})
+        out = json.dumps(out).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
@@ -179,7 +211,9 @@ class GatewayHttpTests(unittest.TestCase):
         os.write(fd, b"1|realtoken-from-file\n")
         os.close(fd)
         coolifygw.Handler.cfg = dict(CFG, upstream=f"http://127.0.0.1:{self.up.server_address[1]}",
-                                     token_file=self.token_file)
+                                     token_file=self.token_file, **getattr(self, "cfg_over", {}))
+        coolifygw.Handler.scope = coolifygw.Scope(coolifygw.Handler.cfg)
+        _Upstream.redirect = False
         coolifygw.Handler.log_message = lambda *a: None
         self.gw = ThreadingHTTPServer(("127.0.0.1", 0), coolifygw.Handler)
         threading.Thread(target=self.gw.serve_forever, daemon=True).start()
@@ -224,6 +258,109 @@ class GatewayHttpTests(unittest.TestCase):
         api.stop_app(UUID)
         self.assertEqual(_Upstream.seen[-1][1], f"/api/v1/services/{UUID}/stop?docker_cleanup=true")
         self.assertTrue(all(s[2] == "Bearer 1|realtoken-from-file" for s in _Upstream.seen))
+
+
+class GatewayScopeTests(GatewayHttpTests):
+    """Option A: a gateway acts only on services of its own Coolify project AND environment that carry the
+    Codeskys marker (fail closed). The staging gateway can never touch production, nor the reverse."""
+
+    OPS = [("GET", "/services/{}", None), ("DELETE", "/services/{}", None),
+           ("POST", "/services/{}/start", None), ("POST", "/services/{}/stop", None),
+           ("POST", "/services/{}/restart", None), ("GET", "/services/{}/logs", None),
+           ("PATCH", "/services/{}/envs/bulk", {"data": [{"key": "A", "value": "1"}]}),
+           ("PATCH", "/services/{}", {"description": MARK.format(3, "web-app")})]
+
+    def test_every_operation_on_its_own_service_is_forwarded(self):
+        for method, path, body in self.OPS:
+            with self.subTest(method + " " + path):
+                self.assertEqual(self.call(method, path.format(UUID), body)[0], 201 if method == "POST" else 200)
+        reads = [x for x in _Upstream.seen if x[0] == "GET" and x[1] == f"/api/v1/services/{UUID}"]
+        self.assertEqual(len(reads), 2, "ownership is read once, then cached (plus the forwarded GET itself)")
+
+    def test_a_service_codeskys_did_not_create_is_refused(self):
+        for method, path, body in self.OPS:
+            with self.subTest(method + " " + path):
+                status, out = self.call(method, path.format(BARE_UUID), body)
+                self.assertEqual(status, 403)
+                self.assertIn("not created by Codeskys", out["message"])
+        self.assertFalse([x for x in _Upstream.seen if BARE_UUID in x[1] and x[0] != "GET"])
+
+    def test_an_unknown_service_id_is_not_forwarded_and_answers_404(self):
+        # 404 as Coolify answers it: expiry treats it as "already gone" and clears the project's reference.
+        status, out = self.call("DELETE", "/services/zzzz1234abcd99")
+        self.assertEqual(status, 404)
+        self.assertIn("404", out["message"])
+        self.assertFalse([x for x in _Upstream.seen if x[0] == "DELETE"])
+        from kova.engine import Coolify, CoolifyError
+        with self.assertRaises(CoolifyError) as err:
+            Coolify(self.base[: -len("/api/v1")], "x").get_app("zzzz1234abcd99")
+        self.assertIn("404", str(err.exception), "the engine's already-gone check still matches")
+
+    def test_the_production_gateway_cannot_touch_a_staging_service(self):
+        for method, path, body in self.OPS:
+            with self.subTest(method + " " + path):
+                self.assertEqual(self.call(method, path.format(STG_UUID), body)[0], 403)
+        self.assertEqual({x[0] for x in _Upstream.seen if STG_UUID in x[1]}, {"GET"}, "only ownership reads")
+
+    def test_lists_show_only_this_gateways_resources_and_never_key_material(self):
+        self.assertEqual([i["uuid"] for i in self.call("GET", "/services")[1]], [UUID])
+        self.assertEqual([p["uuid"] for p in self.call("GET", "/projects")[1]], [CFG["project_uuid"]])
+        self.assertEqual(self.call("GET", "/security/keys")[1], [{"uuid": "key1", "name": "deploy"}])
+
+    def test_a_service_it_just_created_is_its_own(self):
+        self.assertEqual(self.call("POST", "/services", create_body())[0], 201)
+        self.assertEqual(self.call("DELETE", f"/services/{NEW_UUID}")[0], 200)
+        self.assertFalse([x for x in _Upstream.seen if x[1] == f"/api/v1/services/{NEW_UUID}" and x[0] == "GET"])
+
+    def test_path_tricks_never_reach_coolify(self):
+        for path in (f"/services/{UUID}/../{STG_UUID}", f"/services/{STG_UUID}%2f..%2f{UUID}", f"//services/{STG_UUID}",
+                     f"/services/{STG_UUID};x", f"/services/{STG_UUID.upper()}", f"/services/{UUID}/../../projects",
+                     f"/services/{STG_UUID}/start/", f"/services/%73{STG_UUID[1:]}"):
+            with self.subTest(path):
+                self.assertIn(self.call("POST" if "start" in path else "DELETE", path)[0], (403, 404))
+        self.assertFalse([x for x in _Upstream.seen if x[0] != "GET"])
+
+    def test_a_redirect_is_never_followed_so_the_token_cannot_leave(self):
+        _Upstream.redirect = True
+        self.assertEqual(self.call("GET", "/version")[0], 502)
+        self.assertNotIn("/steal", [x[1] for x in _Upstream.seen])
+
+    def test_only_the_checked_query_is_forwarded(self):
+        self.call("POST", f"/services/{UUID}/stop?docker_cleanup=true&docker_cleanup=false")
+        stops = [x[1] for x in _Upstream.seen if x[1].startswith(f"/api/v1/services/{UUID}/stop")]
+        self.assertEqual(stops, [f"/api/v1/services/{UUID}/stop?docker_cleanup=false"])
+
+
+class StagingGatewayScopeTests(GatewayHttpTests):
+    cfg_over = {"environment_name": "staging"}
+
+    def test_the_staging_gateway_cannot_touch_production(self):
+        for method, path, body in GatewayScopeTests.OPS:
+            with self.subTest(method + " " + path):
+                status, out = self.call(method, path.format(UUID), body)
+                self.assertEqual(status, 403)
+                self.assertIn("another environment", out["message"])
+        self.assertEqual({x[0] for x in _Upstream.seen if UUID in x[1]}, {"GET"}, "only ownership reads reached Coolify")
+        self.assertEqual([i["uuid"] for i in self.call("GET", "/services")[1]], [STG_UUID])
+
+    def test_the_staging_gateway_works_on_staging_services(self):
+        self.assertEqual(self.call("POST", f"/services/{STG_UUID}/restart")[0], 201)
+        self.assertEqual(self.call("DELETE", f"/services/{STG_UUID}")[0], 200)
+
+    def test_it_creates_only_in_staging(self):
+        self.assertEqual(self.call("POST", "/services", create_body())[0], 403, "a production create body is refused")
+        self.assertEqual(self.call("POST", "/services", create_body(environment_name="staging"))[0], 201)
+
+    def test_a_missing_environment_refuses_everything_on_existing_services(self):
+        coolifygw.Handler.scope = coolifygw.Scope(dict(coolifygw.Handler.cfg, environment_name="qa"))
+        status, out = self.call("GET", f"/services/{STG_UUID}")
+        self.assertEqual(status, 403)
+        self.assertIn("environment does not exist", out["message"])
+        self.assertEqual(self.call("GET", "/services")[0], 403)
+
+    # The inherited production-gateway tests do not apply to a staging gateway.
+    test_allowed_calls_are_forwarded_with_the_gateways_token = None
+    test_the_adapter_works_through_the_gateway = None
 
 
 class UploadContextTests(unittest.TestCase):

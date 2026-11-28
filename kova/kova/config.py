@@ -152,6 +152,9 @@ def build_config() -> dict:
         "SIM_SPEED": float(os.environ.get("KOVA_SIM_SPEED", "1")),
         "SYSTEM_DOMAIN": os.environ.get("KOVA_SYSTEM_DOMAIN", "codeskys.com"),
         "GIT_LOOKUPS": os.environ.get("KOVA_GIT_LOOKUPS", "1") == "1",
+        # Run the PostgreSQL/MySQL/MongoDB/Redis a single-app project needs next to it (manageddb.py).
+        # Off until the owner turns it on: such projects are then told to set their own settings.
+        "MANAGED_DATABASES": os.environ.get("KOVA_MANAGED_DATABASES", "0") == "1",
         # Deployment lifetime and per-build resource ceilings.
         "DEFAULT_TTL_HOURS": int(os.environ.get("KOVA_TTL_HOURS", "24")),
         "BUILD_MEMORY": os.environ.get("KOVA_BUILD_MEMORY", "512M").strip(),

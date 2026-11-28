@@ -251,6 +251,31 @@ class UploadBuildTests(UploadBuildCase):
             c for c in fake.calls if c["method"] == "PATCH" and c["json"] and "docker_compose_raw" in c["json"])["json"])
             ["services"]["app"]["build"]["dockerfile_inline"])
 
+    def test_the_presets_own_defaults_saved_by_a_form_still_follow_a_new_upload(self):
+        # Settings that only repeat the Flask preset's defaults are untouched: a Streamlit upload is built as Streamlit.
+        fake, d, slug = self.deploy_upload(FLASK)
+        self.call("patch", f"/api/projects/{slug}", {"framework": "flask", "install_command": "pip install -r requirements.txt",
+                                                     "start_command": "gunicorn app:app -b 0.0.0.0:8000", "port": 8000})
+        with mock.patch("kova.engine.requests.request", side_effect=fake):
+            r = self.upload({"requirements.txt": "streamlit\n", "app.py": "import streamlit as st\nst.title('hi')\n"},
+                            path=f"/api/projects/{slug}/upload")
+            d2 = self.wait(r.get_json()["deployment"]["id"])
+        self.assertEqual(d2["status"], "ready", d2.get("error"))
+        p = self.project(slug)
+        self.assertEqual((p["framework"], p["start_command"]), ("streamlit", ""))
+
+    def test_a_sveltekit_upload_built_for_vercel_is_refused_before_the_build(self):
+        app = {"package.json": json.dumps({"scripts": {"build": "vite build"}, "devDependencies": {
+                   "@sveltejs/kit": "^2", "@sveltejs/adapter-vercel": "^6", "vite": "^6"}}),
+               "svelte.config.js": "import adapter from '@sveltejs/adapter-vercel';\nexport default {kit: {adapter: adapter()}};\n",
+               "src/routes/+page.svelte": "<h1>hi</h1>"}
+        fake, d, slug = self.deploy_upload(app)
+        self.assertEqual(d["status"], "failed")
+        self.assertEqual(self.project(slug)["framework"], "svelte")
+        self.assertIn("uses @sveltejs/adapter-vercel", d["error"])
+        self.assertIn("npm install -D @sveltejs/adapter-node", d["error"])
+        self.assertNotIn(("POST", "/services"), paths(fake), "nothing is built")
+
     def test_a_static_upload_after_an_app_upload_removes_the_app(self):
         fake, d, slug = self.deploy_upload(FLASK)
         with mock.patch("kova.engine.requests.request", side_effect=fake):

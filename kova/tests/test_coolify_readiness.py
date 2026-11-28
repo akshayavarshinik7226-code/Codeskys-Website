@@ -133,8 +133,24 @@ class ReadinessTests(ReadinessCase):
         self.assertFalse(any("Application output" in line for line in self.logs(d["id"])),
                          "Coolify refuses the logs; nothing is invented")
         self.assertNotIn("The log above has its output", d["error"], "no output was shown, so none is promised")
-        self.assertIn("Its output could not be read", d["error"])
+        self.assertIn("The app's own output is not available", d["error"])
+        self.assertIn("Health check: failed (HTTP 502)", d["error"])
         self.assertIn("port 3000 on all network interfaces", d["error"])
+
+    def test_a_successful_redeploy_clears_the_stopped_status_of_a_failed_one(self):
+        # Production 2026-11-18 (cortex-demo-2): deploy #1 failed and stopped the app, deploy #2 went live,
+        # but the dashboard's "Live application" card still said "stopped" until Refresh was pressed.
+        fake = FakeCoolify()
+        self.probe = lambda url, base="": (False, "HTTP 502")
+        failed = self.deploy(fake)
+        self.assertEqual(failed["status"], "failed")
+        status = lambda: self.call("get", "/api/projects/web-app").get_json()["project"]["app_state"]
+        self.assertEqual(status(), "stopped")
+        self.probe = lambda url, base="": (True, "HTTP 200")
+        with mock.patch(PATCH, side_effect=fake):
+            ready = self.wait(self.call("post", "/api/projects/web-app/deploy").get_json()["deployment"]["id"])
+        self.assertEqual(ready["status"], "ready", ready)
+        self.assertEqual(status(), "running")
 
     def test_app_that_starts_then_crash_loops_is_not_live(self):
         fake = FakeCoolify()

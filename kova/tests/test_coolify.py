@@ -49,6 +49,7 @@ class FakeCoolify:
         self.scoped = scoped               # token limited to one Coolify project
         self.service_extra = {}            # e.g. {"service_type": "wordpress"} in GET answers
         self.app_log_text = "listening on :8080"
+        self.container_status = ""         # the app container's own status in GET answers ("exited")
         self.fail = {}                     # (method, path) -> (status, body)
 
     def __call__(self, method, url, **kw):
@@ -114,8 +115,9 @@ class FakeCoolify:
     def _answer(self, uuid, svc):
         out = {"uuid": uuid, "name": self.app_name or svc["name"], "description": svc["description"],
                "service_type": None, "connect_to_docker_network": svc["connect"], "status": self._status(svc),
-               "applications": [{"name": n, "fqdn": svc["fqdn"].get(n)} for n in svc["containers"]
-                                if n not in self._databases(svc)],
+               "applications": [{"name": n, "fqdn": svc["fqdn"].get(n),
+                                 **({"status": self.container_status} if self.container_status else {})}
+                                for n in svc["containers"] if n not in self._databases(svc)],
                "databases": [{"name": n} for n in self._databases(svc)]}
         if self.sensitive:
             out["docker_compose_raw"] = svc["compose"]

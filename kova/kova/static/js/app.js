@@ -101,8 +101,31 @@
   function statusChip(s) { return '<span class="status ' + s + '"><i></i>' + (STATUS_LABEL[s] || s) + "</span>"; }
   function fwLogo(fw, cls) {
     const letters = { nextjs: "N", react: "⚛", cra: "⚛", vue: "V", nuxt: "N", svelte: "S", angular: "A", astro: "A",
-      gatsby: "G", node: "⬡", flask: "Fl", fastapi: "Fa", streamlit: "St", django: "Dj", docker: "D", static: "{}" };
+      gatsby: "G", node: "⬡", flask: "Fl", fastapi: "Fa", streamlit: "St", django: "Dj", docker: "D", static: "{}", auto: "✦",
+      spring: "Sp", laravel: "La", php: "P" };
     return '<span class="fw-logo fw-' + fw + " " + (cls || "") + '">' + (letters[fw] || "{}") + "</span>";
+  }
+  // Branch field: the repository's branches (default first) and "Other branch…" to type one.
+  function branchPicker(branches, current, onCh) {
+    const f = el("div", "field"); f.innerHTML = "<label>Branch</label>";
+    const s = el("select", "select");
+    const other = el("input", "input mono"); other.placeholder = "branch name"; other.style.cssText = "display:none;margin-top:6px";
+    f.append(s, other);
+    const value = () => (s.value === "__other" ? other.value.trim() : s.value);
+    function set(list, def) {
+      const names = (list || []).filter(Boolean);
+      s.innerHTML = names.map((x) => "<option " + (x === def ? "selected" : "") + ">" + esc(x) + "</option>").join("") +
+        (names.length ? "<option value='__other'>Other branch…</option>" : "<option value=''>No branches yet</option>");
+      s.disabled = !names.length; other.style.display = "none";
+      if (onCh) onCh(value());
+    }
+    s.onchange = () => { other.style.display = s.value === "__other" ? "" : "none"; if (s.value === "__other") other.focus(); if (onCh) onCh(value()); };
+    other.oninput = () => { if (onCh) onCh(value()); };
+    set(branches, current);
+    return { field: f, set, value };
+  }
+  function detectionHint(r) {
+    return r.detected ? "Detected: " + r.detection : "Automatic: Codeskys reads your code and picks the framework when it builds.";
   }
 
   // ---------------------------------------------------------------- toast
@@ -891,26 +914,47 @@
       "<div class='muted small ellipsis'>" + esc(repo.description || "No description") + "</div></div></div>";
     const nf = el("div", "field"); nf.innerHTML = "<label>Project name</label>";
     const ni = el("input", "input"); ni.value = repo.name; nf.append(ni);
-    const bf = el("div", "field"); bf.innerHTML = "<label>Branch</label>";
-    const bs = el("select", "select"); bs.innerHTML = "<option>" + esc(repo.default_branch) + "</option>"; bf.append(bs);
+    const branch = branchPicker([repo.default_branch], repo.default_branch);
     const ff = el("div", "field"); ff.innerHTML = "<label>Framework preset</label>";
     const fs = el("select", "select");
-    fs.innerHTML = fw.map((f) => "<option value='" + f.id + "'>" + esc(f.name) + "</option>").join("");
-    ff.append(fs);
-    const g = el("div", "grid-2"); g.append(nf, bf);
-    b.append(g, ff);
+    // "Automatic" until the code is read: a preset is never picked just because it is first in the list.
+    fs.innerHTML = "<option value='auto'>Automatic (recommended)</option>" +
+      fw.map((f) => "<option value='" + f.id + "'>" + esc(f.name) + "</option>").join("");
+    const fh = el("div", "hint", "Checking the repository…");
+    ff.append(fs, fh);
+    const note = el("div");
+    const g = el("div", "grid-2"); g.append(nf, branch.field);
+    b.append(g, ff, note);
     const go1 = el("button", "btn accent", "Create & Deploy");
     openModal({ title: "Import " + repo.name, body: b, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), go1] });
-    // real branch list from the provider
-    try {
-      const { branches } = await Api.get("/api/git/" + provider + "/branches?repo=" + encodeURIComponent(repo.full_name));
-      bs.innerHTML = branches.map((x) => "<option " + (x === repo.default_branch ? "selected" : "") + ">" + esc(x) + "</option>").join("");
-    } catch (_) {}
+    let rootDir = "";
+    async function check() {
+      clear(note); go1.disabled = false;
+      try {
+        const { repo: seen } = await Api.get("/api/git/inspect?url=" + encodeURIComponent(repo.url) + "&provider=" + provider);
+        if (seen.empty) {
+          go1.disabled = true; branch.set([], null); fh.textContent = "";
+          const c = el("div", "callout warn", svg("info") + "<div>" + esc(seen.detection) + "</div>");
+          c.append(K.btn("Refresh", { cls: "ghost sm", onClick: check }));
+          note.append(c);
+          return;
+        }
+        branch.set(seen.branches, seen.default_branch);
+        fs.value = seen.framework; rootDir = seen.root_dir || "";
+        fh.textContent = detectionHint(seen);
+        if (seen.category === "unsafe" || (!seen.detected && seen.detection)) {
+          note.append(el("div", "callout " + (seen.category === "unsafe" ? "bad" : "warn"), svg("info") + "<div>" + esc(seen.detection) + "</div>"));
+          if (seen.category === "unsafe") go1.disabled = true;
+        }
+      } catch (e) { fh.textContent = e.message + " Codeskys will detect the framework when it builds."; }
+    }
+    check();
     go1.onclick = async () => {
       spin(go1, "Creating…");
       try {
         const r = await Api.post("/api/projects", {
-          name: ni.value.trim(), repo_url: repo.url, branch: bs.value, framework: fs.value,
+          name: ni.value.trim(), repo_url: repo.url, branch: branch.value(), framework: fs.value,
+          root_dir: fs.value === "auto" ? "" : rootDir,
           git_provider: provider, repo_external_id: repo.external_id, is_private: repo.private, deploy: true,
         });
         K.closeLayer(); toast("Project created");
@@ -948,8 +992,8 @@
       spin(repoBtn, "Fetching…");
       try {
         const { repo } = await Api.get("/api/git/inspect?url=" + encodeURIComponent(url));
-        model.repo = repo; model.framework = repo.framework || "static";
-        model.name = repo.repo; model.branch = repo.default_branch || "main"; if (repo.root_dir) model.root_dir = repo.root_dir;
+        model.repo = repo; model.framework = repo.framework || "auto";
+        model.name = repo.repo; model.branch = repo.default_branch || ""; if (repo.root_dir) model.root_dir = repo.root_dir;
         applyFrameworkDefaults();
         paintDetail(repo);
       } catch (e) { toast(e.message, "error"); }
@@ -976,20 +1020,30 @@
           (repo.latest_commit ? "<div class='muted small' style='margin-top:4px'>" + svg("history", "sm") + " " + esc(repo.latest_commit.message) + "</div>" : "") + "</div>";
         detail.append(prev);
       }
+      if (repo.empty) {
+        const c = el("div", "callout warn", svg("info") + "<div>" + esc(repo.detection) + "</div>");
+        c.append(K.btn("Refresh", { cls: "ghost sm", onClick: fetchRepo }));
+        detail.append(c);
+        return;
+      }
       // name + branch
       const g = el("div", "grid-2");
       g.append(field("Project name", (i) => { i.value = model.name; i.oninput = () => (model.name = i.value); }),
-        selField("Branch", (repo.branches || [model.branch]), model.branch, (v) => (model.branch = v)));
+        branchPicker(repo.branches || [model.branch], model.branch, (v) => (model.branch = v)).field);
       detail.append(g);
 
       detail.append(el("label", "field", "<label>Framework preset</label>"));
       const pick = el("div", "fw-pick");
-      fw.forEach((f) => {
+      [{ id: "auto", name: "Automatic" }, ...fw].forEach((f) => {
         const o = el("button", "fw-opt" + (f.id === model.framework ? " on" : ""), fwLogo(f.id) + "<span>" + esc(f.name) + "</span>");
         o.onclick = () => { model.framework = f.id; applyFrameworkDefaults(); pick.querySelectorAll(".fw-opt").forEach((x) => x.classList.remove("on")); o.classList.add("on"); refreshAdv(); };
         pick.append(o);
       });
-      detail.append(pick);
+      detail.append(pick, el("div", "hint", esc(detectionHint(repo))));
+      const unsafe = repo.category === "unsafe";
+      if (unsafe || (!repo.detected && repo.detection)) {
+        detail.append(el("div", "callout " + (unsafe ? "bad" : "warn"), svg("info") + "<div>" + esc(repo.detection) + "</div>"));
+      }
 
       const adv = el("details", "adv");
       adv.innerHTML = "<summary>" + svg("chevron", "sm") + "Build & output settings</summary>";
@@ -1034,6 +1088,7 @@
       detail.append(deployCheck);
 
       const create = K.btn("Create & Deploy", { cls: "accent lg", icon: "rocket" });
+      create.disabled = unsafe;
       create.onclick = async () => {
         if (!model.name.trim()) return toast("Give your project a name.", "error");
         spin(create, "Creating…");
@@ -1070,11 +1125,6 @@
     function field(label, setup, _v, mono) {
       const f = el("div", "field"); f.innerHTML = "<label>" + esc(label) + "</label>";
       const i = el("input", "input" + (mono ? " mono" : "")); setup(i); f.append(i); return f;
-    }
-    function selField(label, opts, val, onCh) {
-      const f = el("div", "field"); f.innerHTML = "<label>" + esc(label) + "</label>";
-      const s = el("select", "select"); s.innerHTML = opts.map((o) => "<option " + (o === val ? "selected" : "") + ">" + esc(o) + "</option>").join("");
-      s.onchange = () => onCh(s.value); f.append(s); return f;
     }
   }
 

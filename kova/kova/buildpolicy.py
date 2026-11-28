@@ -146,6 +146,23 @@ def exposed_port(text: str) -> int | None:
     return ports.pop() if len(ports) == 1 and 1 <= next(iter(ports)) <= 65535 else None
 
 
+def start_instruction(text: str) -> str:
+    """The command the final stage of a Dockerfile starts (ENTRYPOINT then CMD, JSON form shown as
+    words), or "" when that stage sets neither (it comes from the base image)."""
+    stages = re.split(r"^\s*FROM\s", _CONTINUATION.sub(" ", text or ""), flags=re.I | re.M)
+    found = {}
+    for m in re.finditer(r"^\s*(ENTRYPOINT|CMD)\s+(.+)$", stages[-1], re.I | re.M):
+        value = m.group(2).strip()
+        try:
+            words = json.loads(value)
+            if isinstance(words, list) and all(isinstance(w, str) for w in words):
+                value = " ".join(words)
+        except ValueError:
+            pass
+        found[m.group(1).upper()] = value
+    return " ".join(v for v in (found.get("ENTRYPOINT"), found.get("CMD")) if v)[:200]
+
+
 def coolify_service_problems(service: dict, expected_compose: dict | None = None) -> list[str]:
     """Empty when the Coolify service is safe to build/start (fields of GET
     /services/{uuid}, Coolify 4.7.5).
@@ -214,6 +231,8 @@ def required_files(install: str, start: str) -> list[tuple[str, list[str]]]:
             needs.append((f"the install command's {words[i + 1]}", [words[i + 1]]))
     if words[:2] in (["npm", "install"], ["npm", "ci"]):
         needs.append(("package.json (for npm)", ["package.json"]))
+    if words[:2] == ["composer", "install"]:
+        needs.append(("composer.json (for Composer)", ["composer.json"]))
     try:
         import shlex
         tokens = shlex.split(start or "")
@@ -242,6 +261,8 @@ def required_files(install: str, start: str) -> list[tuple[str, list[str]]]:
         needs.append((tokens[1], [tokens[1]]))
     elif cmd == "streamlit" and len(tokens) > 2 and tokens[1] == "run":
         needs.append((tokens[2], [tokens[2]]))
+    elif cmd == "php" and tokens[1:2] == ["artisan"]:
+        needs.append(("artisan (Laravel)", ["artisan"]))
     return needs
 
 
@@ -319,6 +340,10 @@ def entrypoint_problem(project, settings: dict, files) -> str:
     if settings.get("static") and not settings.get("install") and not settings.get("build"):
         out = (settings.get("output") or "").strip("/")
         needs.append(("an index.html (the site's home page)", [f"{out}/index.html" if out else "index.html"]))
+    if settings.get("framework") == "spring":
+        needs.append(("a Maven or Gradle build file (pom.xml, build.gradle)", ["pom.xml", "build.gradle", "build.gradle.kts"]))
+    if settings.get("framework") == "php":
+        needs.append(("a PHP page (index.php)", ["index.php", "public/index.php"]))
     missing = [what for what, paths in needs if not any(p in rel for p in paths)]
     if not missing:
         return ""

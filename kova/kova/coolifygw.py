@@ -11,7 +11,13 @@ can change what runs it checks the request first:
   namespaces or build options), so a leaked website cannot start a privileged
   container on the host through Coolify;
 * its URL must be ``http://<slug>.<base domain>:<exposed port>`` for its own slug;
-* environment variables must be plain, non-reserved names.
+* environment variables must be plain, non-reserved names;
+* every call on an existing service is forwarded only after the gateway has checked that the
+  service is in its own project AND environment and carries the Codeskys ownership marker
+  (:class:`Scope`, fail closed), so a staging gateway can never act on a production service, nor
+  the reverse; list answers are reduced to the gateway's own resources;
+* redirects from Coolify are never followed (the token would go with them), and only the query
+  parameters that were checked are forwarded.
 
 Whatever ``Authorization`` the caller sends is dropped and the token from
 ``COOLIFY_TOKEN_FILE`` is used. The token is never logged or returned.
@@ -74,6 +80,10 @@ _ENV_ITEM = {"key", "value", "is_literal"}
 
 class Refused(ValueError):
     """The request is not one Codeskys makes; it is not forwarded."""
+
+
+class Missing(Refused):
+    """The service does not exist (answered 404, as Coolify would: the engine's "already gone" handling)."""
 
 
 DEFAULT_BUILD_SOURCE_URL = "http://172.23.0.11:8000"
@@ -191,6 +201,95 @@ def check(method: str, path: str, query: dict, body, cfg: dict) -> None:
         _need(body is None, "this endpoint takes no body")
 
 
+_SERVICE_PATH = re.compile(rf"^/services/({_UUID})(?:/|$)")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect from the deployment engine is never followed: following it would send the token
+    (copied into the redirected request) to whatever address the redirect names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _upstream(cfg, method: str, path: str, query: dict | None = None, data: bytes | None = None):
+    """(status, body bytes, content type) of one call to the deployment engine. ``path`` is below
+    /api/v1; the query is re-encoded from what was checked, never forwarded as received."""
+    url = cfg["upstream"] + "/api/v1" + path + (f"?{urllib.parse.urlencode(query)}" if query else "")
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {_token(cfg)}", "Accept": "application/json", "Content-Type": "application/json"})
+    try:
+        with _OPENER.open(req, timeout=30) as resp:
+            return resp.status, resp.read(), resp.headers.get("Content-Type", "application/json")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(), exc.headers.get("Content-Type", "application/json")
+
+
+class Scope:
+    """What this gateway may touch: services in its own Coolify project AND environment that carry the
+    Codeskys ownership marker. Everything else (another environment, e.g. production for the staging
+    gateway, or a resource Codeskys did not create) is refused. Unknown counts as not owned."""
+
+    def __init__(self, cfg, call=_upstream):
+        self.cfg, self.call = cfg, call
+        self.env_id = None
+        self.owned = set()                       # verified uuids (a service never changes environment)
+
+    def environment_id(self) -> int:
+        if self.env_id is None:
+            status, body, _ = self.call(self.cfg, "GET", f"/projects/{self.cfg['project_uuid']}/environments")
+            try:
+                envs = json.loads(body) if status == 200 else None
+            except ValueError:
+                envs = None
+            _need(isinstance(envs, list), "the gateway could not read its Coolify environment")
+            match = [e.get("id") for e in envs if isinstance(e, dict) and e.get("name") == self.cfg["environment_name"]]
+            _need(len(match) == 1 and isinstance(match[0], int), "the gateway's Coolify environment does not exist")
+            self.env_id = match[0]
+        return self.env_id
+
+    def mine(self, item) -> bool:
+        return (isinstance(item, dict) and item.get("environment_id") == self.environment_id()
+                and isinstance(item.get("description"), str) and bool(_MARKER.match(item["description"])))
+
+    def check(self, uuid: str) -> None:
+        """Refused unless the service ``uuid`` is this gateway's (one GET to the engine, then cached)."""
+        if uuid in self.owned:
+            return
+        status, body, _ = self.call(self.cfg, "GET", f"/services/{uuid}")
+        if status == 404:
+            raise Missing("service not found (404)")
+        _need(status == 200, "the gateway could not read the service")
+        try:
+            item = json.loads(body)
+        except ValueError:
+            item = None
+        _need(self.mine(item), "the service belongs to another environment or was not created by Codeskys")
+        self.owned.add(uuid)
+
+    def filter(self, path: str, body: bytes) -> bytes:
+        """List answers reduced to what this gateway may see."""
+        try:
+            items = json.loads(body)
+        except ValueError:
+            return b"[]"
+        if not isinstance(items, list):
+            return b"[]"
+        if path == "/services":
+            keep = [i for i in items if self.mine(i)]
+        elif path == "/projects":
+            keep = [i for i in items if isinstance(i, dict) and i.get("uuid") == self.cfg["project_uuid"]]
+        elif path == "/servers":
+            keep = [i for i in items if isinstance(i, dict) and i.get("uuid") == self.cfg["server_uuid"]]
+        else:                                    # /security/keys: names only, never key material
+            keep = [{k: v for k, v in i.items() if k in ("uuid", "name", "description")}
+                    for i in items if isinstance(i, dict)]
+        return json.dumps(keep).encode()
+
+
 def _token(cfg) -> str:
     with open(cfg["token_file"], encoding="utf-8") as fh:
         token = fh.read().strip()
@@ -201,6 +300,7 @@ def _token(cfg) -> str:
 
 class Handler(BaseHTTPRequestHandler):
     cfg: dict = {}
+    scope: Scope = None
     server_version = "codeskys-coolifygw"
     sys_version = ""
 
@@ -230,21 +330,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(400, "body is not JSON")
         try:
             check(self.command, path, query, body, self.cfg)
+            owned = _SERVICE_PATH.match(path)
+            if owned:
+                self.scope.check(owned.group(1))         # fail closed: never forwarded unless owned
+            status, payload, ctype = _upstream(self.cfg, self.command, path, query, raw or None)
+            if 300 <= status < 400:
+                return self._refuse(502, "the deployment engine answered with a redirect")
+            if self.command == "GET" and path in ("/services", "/projects", "/servers", "/security/keys") \
+                    and status == 200:
+                payload, ctype = self.scope.filter(path, payload), "application/json"
         except Refused as exc:
             self.log_message("REFUSED %s %s: %s", self.command, parts.path, exc)
-            return self._refuse(403, str(exc))
-        req = urllib.request.Request(
-            self.cfg["upstream"] + parts.path + (f"?{parts.query}" if parts.query else ""),
-            data=raw or None, method=self.command,
-            headers={"Authorization": f"Bearer {_token(self.cfg)}", "Accept": "application/json",
-                     "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                status, payload, ctype = resp.status, resp.read(), resp.headers.get("Content-Type", "application/json")
-        except urllib.error.HTTPError as exc:
-            status, payload, ctype = exc.code, exc.read(), exc.headers.get("Content-Type", "application/json")
+            return self._refuse(404 if isinstance(exc, Missing) else 403, str(exc))
         except (urllib.error.URLError, TimeoutError, OSError):
             return self._refuse(502, "the deployment engine did not answer")
+        if self.command == "POST" and path == "/services" and 200 <= status < 300:
+            try:
+                created = json.loads(payload).get("uuid")
+            except (ValueError, AttributeError):
+                created = None
+            if isinstance(created, str) and re.fullmatch(_UUID, created):
+                self.scope.owned.add(created)            # created just now in this gateway's environment
         self.log_message("%s %s -> %s", self.command, parts.path, status)
         self._reply(status, payload, ctype)
 
@@ -264,6 +370,7 @@ def main() -> None:
         sys.exit(f"coolifygw: missing settings {missing}")
     _token(cfg)                                   # fail at start, not on the first deploy
     Handler.cfg = cfg
+    Handler.scope = Scope(cfg)
     host, port = cfg["listen"].rsplit(":", 1)
     ThreadingHTTPServer((host, int(port)), Handler).serve_forever()
 

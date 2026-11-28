@@ -25,7 +25,7 @@ def doc_with(inline):
 
 class Generation(unittest.TestCase):
     def test_every_framework_preset_generates_a_valid_dockerfile(self):
-        self.assertEqual(len(FRAMEWORK_IDS), 19)
+        self.assertEqual(len(FRAMEWORK_IDS), 22)            # + spring, laravel, php (18 Nov 2026)
         for fw in FRAMEWORK_IDS:
             with self.subTest(fw=fw):
                 text, port = dockerfiles.generate({"framework": fw})

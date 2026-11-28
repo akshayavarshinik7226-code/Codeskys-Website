@@ -40,6 +40,10 @@ FRAMEWORKS = {
     "gradio":   {"name": "Python (Gradio)", "install": "pip install -r requirements.txt", "build": "", "output": "", "start": "python app.py", "port": 7860, "static": False},
     "dash":     {"name": "Python (Plotly Dash)", "install": "pip install -r requirements.txt", "build": "", "output": "", "start": "python app.py", "port": 8050, "static": False},
     "nestjs":   {"name": "NestJS",          "install": "npm install", "build": "npm run build", "output": "",        "start": "node dist/main", "port": 3000, "static": False},
+    # Maven; a wrapper or Gradle build gets its own command from projectscan.auto_settings.
+    "spring":   {"name": "Java (Spring Boot)", "install": "", "build": "mvn -B -q -DskipTests package", "output": "", "start": "java -jar app.jar", "port": 8080, "static": False},
+    "laravel":  {"name": "PHP (Laravel)",   "install": "composer install --no-dev --no-interaction --prefer-dist --no-scripts", "build": "", "output": "", "start": "php artisan serve --host=0.0.0.0 --port=8000", "port": 8000, "static": False},
+    "php":      {"name": "PHP",             "install": "", "build": "", "output": "", "start": "php -S 0.0.0.0:8000 -t .", "port": 8000, "static": False},
     "docker":   {"name": "Dockerfile",      "install": "",            "build": "",              "output": "",        "start": "",            "port": 3000, "static": False},
     # The repository's own docker-compose file: several services (web, API, worker, database).
     "compose":  {"name": "Docker Compose (multi-service)", "install": "", "build": "", "output": "",   "start": "",            "port": 3000, "static": False},
@@ -139,6 +143,12 @@ def _requirement_names(requirements: str) -> set:
 def detect_framework(pkg: dict | None, files: set, requirements: str = "") -> str:
     if "Dockerfile" in files:
         return "docker"
+    # Laravel and Spring Boot projects often carry a package.json for their front-end assets:
+    # their own build files decide first.
+    if "artisan" in files and "composer.json" in files:
+        return "laravel"
+    if files & {"pom.xml", "build.gradle", "build.gradle.kts"}:
+        return "spring"
     if pkg:
         deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
         for dep, fw in (("next", "nextjs"), ("nuxt", "nuxt"), ("@sveltejs/kit", "svelte"), ("@nestjs/core", "nestjs"),
@@ -167,6 +177,8 @@ def detect_framework(pkg: dict | None, files: set, requirements: str = "") -> st
         return "dash"           # Dash runs on Flask, so requirements often list both
     if "requirements.txt" in files or "app.py" in files:
         return "flask"
+    if "index.php" in files or "composer.json" in files or "public/index.php" in files:
+        return "php"
     return "static"
 
 
@@ -193,11 +205,107 @@ def _gl(path: str, timeout: float, token: str | None = None, params=None):
     return requests.get("https://gitlab.com/api/v4" + path, timeout=timeout, headers=headers, params=params or {})
 
 
+MAX_BRANCH_PAGES = 10                        # 100 branches a page: the first 1,000 (the default always listed)
+EMPTY_REPO = ("This repository has no commits yet, so there is nothing to deploy. Push your code to it (or finish "
+              "the GitHub import), then deploy again.")
+
+
+def _api_refusal(r, host: str) -> GitError:
+    """A student-readable reason for a refused API call (token, permission, hourly limit)."""
+    if r.status_code == 401:
+        return GitError(f"{host} rejected the stored token. Reconnect your {host} account.")
+    if r.status_code in (403, 429) and (r.headers.get("X-RateLimit-Remaining") == "0" or r.status_code == 429):
+        try:
+            wait = max(1, round((int(r.headers.get("X-RateLimit-Reset", "0")) - __import__("time").time()) / 60))
+            when = f" in about {wait} minute{'s' if wait != 1 else ''}"
+        except ValueError:
+            when = " shortly"
+        return GitError(f"{host} is limiting requests from Codeskys right now. Try again{when}, or connect your "
+                        f"{host} account (connected accounts have a much higher limit).")
+    if r.status_code == 403:
+        return GitError(f"{host} refused access to this repository. If it is private, connect the {host} account "
+                        "that can see it (and allow Codeskys on that repository).")
+    return GitError(f"{host} did not answer as expected (HTTP {r.status_code}). Try again in a moment.")
+
+
+def list_branches(full_name: str, provider: str = "github", token: str | None = None,
+                  timeout: float = 10.0) -> dict:
+    """``{"branches": [...], "default_branch": str|None, "empty": bool, "heads": {branch: sha}}`` with the
+    default branch first. Public GitHub repositories are read like ``git ls-remote`` (every branch in one
+    request, no API limit); otherwise the API is paged. Raises GitError with the reason."""
+    if provider == "github":
+        refs = smart_refs(full_name, timeout)
+        if refs is not None:
+            return _smart_answer(refs)
+        meta = _gh(f"/repos/{full_name}", timeout, token)
+        if meta.status_code == 404:
+            raise GitError("Repository not found. Check the URL, or connect the GitHub account that can see it.")
+        if meta.status_code != 200:
+            raise _api_refusal(meta, "GitHub")
+        heads = {}
+        for page in range(1, MAX_BRANCH_PAGES + 1):
+            r = _gh(f"/repos/{full_name}/branches?per_page=100&page={page}", timeout, token)
+            if r.status_code == 409:                 # "Git Repository is empty"
+                break
+            if r.status_code != 200:
+                raise _api_refusal(r, "GitHub")
+            batch = r.json() if isinstance(r.json(), list) else []
+            heads.update({b["name"]: (b.get("commit") or {}).get("sha", "") for b in batch if b.get("name")})
+            if len(batch) < 100:
+                break
+        default = meta.json().get("default_branch")
+        if heads and default and default not in heads:
+            heads[default] = ""                       # beyond the pages read: it exists, GitHub names it
+        return _branch_answer(heads, default)
+    pid = quote(full_name, safe="")
+    meta = _gl(f"/projects/{pid}", timeout, token)
+    if meta.status_code == 404:
+        raise GitError("Project not found. Check the URL, or connect the GitLab account that can see it.")
+    if meta.status_code != 200:
+        raise _api_refusal(meta, "GitLab")
+    heads = {}
+    for page in range(1, MAX_BRANCH_PAGES + 1):
+        r = _gl(f"/projects/{pid}/repository/branches", timeout, token, {"per_page": 100, "page": page})
+        if r.status_code != 200:
+            raise _api_refusal(r, "GitLab")
+        batch = r.json() if isinstance(r.json(), list) else []
+        heads.update({b["name"]: (b.get("commit") or {}).get("id", "") for b in batch if b.get("name")})
+        if len(batch) < 100:
+            break
+    default = meta.json().get("default_branch")
+    if heads and default and default not in heads:
+        heads[default] = ""
+    return _branch_answer(heads, default)
+
+
+def _smart_answer(refs: dict) -> dict:
+    """list_branches' answer from smart_refs. GitHub names HEAD's branch only when there are commits (an
+    empty repository advertises no symref), so a named HEAD always counts as a branch."""
+    heads = {r[len("refs/heads/"):]: sha for r, sha in refs.items() if r.startswith("refs/heads/")}
+    default = refs.get("HEAD->")
+    if default and default not in heads:
+        heads[default] = refs.get("HEAD", "")
+    return _branch_answer(heads, default)
+
+
+def _branch_answer(heads: dict, default: str | None) -> dict:
+    if not heads:
+        return {"branches": [], "default_branch": None, "empty": True, "heads": {}}
+    if default not in heads:
+        default = "main" if "main" in heads else ("master" if "master" in heads else sorted(heads)[0])
+    return {"branches": [default] + sorted(b for b in heads if b != default), "default_branch": default,
+            "empty": False, "heads": heads}
+
+
 def inspect_repo(url: str, timeout: float = 8.0, token: str | None = None, provider: str | None = None) -> dict:
-    """Look a repository up. Network failures degrade to a parse-only result."""
+    """Look a repository up. Network failures degrade to a parse-only result.
+
+    ``framework`` is the detected preset, or "auto" when nothing was confirmed (Codeskys then decides from
+    the commit it builds; a preset is never guessed). ``empty`` marks a repository without commits."""
     info = parse_repo(url)
     kind = provider or info["provider"]
-    result = {**info, "default_branch": "main", "branches": ["main"], "description": "", "framework": "static",
+    result = {**info, "default_branch": "main", "branches": ["main"], "description": "", "framework": "auto",
+              "detected": False, "category": None, "detection": "", "empty": False,
               "private": False, "stars": 0, "language": None, "latest_commit": None, "reachable": None,
               "root_dir": ""}
     if info.get("tree_path"):
@@ -230,17 +338,20 @@ def _inspect_github(info, result, timeout, token):
                   stars=meta.get("stargazers_count", 0), language=meta.get("language"),
                   private=bool(meta.get("private")), reachable=True,
                   external_id=str(meta.get("id") or ""))
-    br = _gh(f"/repos/{info['full_name']}/branches?per_page=100", timeout, token)
-    if br.status_code == 200:
-        result["branches"] = [b["name"] for b in br.json()] or [result["default_branch"]]
-        if result["default_branch"] not in result["branches"]:
-            result["branches"].insert(0, result["default_branch"])
+    found = list_branches(info["full_name"], "github", token, timeout)
+    if found["empty"]:
+        return _empty(result)
+    _use_branches(result, found, linked)
+    head = found["heads"].get(result["default_branch"])
+    if not result["private"] and head and _classify(info, result, head):
+        _latest_github(info, result, timeout, token)
+        return result
     ref = quote(result["default_branch"], safe="")
     base = f"/repos/{info['full_name']}/contents" + (f"/{result['root_dir']}" if result["root_dir"] else "")
     tree = _gh(f"{base}?ref={ref}", timeout, token)
     if tree.status_code in (403, 429) and not result["private"]:
         # The hourly API limit ran out between two calls: finish the detection without the API.
-        return _inspect_github_raw(info, result, timeout, branch=result["default_branch"])
+        return _inspect_github_raw(info, result, timeout)
     files = set()
     if tree.status_code == 200 and isinstance(tree.json(), list):
         files = {f["name"] for f in tree.json()}
@@ -274,17 +385,80 @@ def _inspect_github(info, result, timeout, token):
                     except ValueError:
                         pass
         return cache[name]
-    # Docker Compose with several services, a notebook/README-only project, or one framework.
-    result["framework"] = choose(files, read) or "static"
-    if result["framework"] in ("docs", "static") and not result["private"]:
-        _detect_in_folder(info, result)
+    # A private repository (or no file list): the top level decides; nothing found stays "auto".
+    _set_framework(result, choose(files, read))
     result["files"] = sorted(files)[:40]
+    _latest_github(info, result, timeout, token)
+    return result
+
+
+def _latest_github(info, result, timeout, token):
     cm = _gh(f"/repos/{info['full_name']}/commits/{quote(result['default_branch'], safe='/')}", timeout, token)
     if cm.status_code == 200:
         c = cm.json()
         result["latest_commit"] = {"sha": c["sha"], "message": c["commit"]["message"].splitlines()[0][:200],
                                    "author": c["commit"]["author"]["name"]}
+
+
+def _empty(result):
+    result.update(empty=True, branches=[], default_branch=None, framework="auto", detected=False,
+                  category="empty", detection=EMPTY_REPO)
     return result
+
+
+def _use_branches(result, found, linked):
+    """The real branch list, default first; a folder link keeps the branch it names."""
+    if not linked:
+        result["default_branch"] = found["default_branch"]
+    result["branches"] = found["branches"] if result["default_branch"] in found["branches"] \
+        else [result["default_branch"]] + found["branches"]
+
+
+def _set_framework(result, framework):
+    """A confirmed preset, or "auto" (never a guess)."""
+    result.update(framework=framework or "auto", detected=bool(framework))
+
+
+def _classify(info, result, head) -> bool:
+    """Detection from every file of the commit (public repositories): the app in a folder up to two levels
+    down, the Docker Compose plan with its public service, and a refusal for unsafe projects. The same
+    decision the deployment makes (projectscan.detect). False when GitHub gives no file list (the caller
+    then reads the top level)."""
+    from . import multiservice, projectscan
+    from .buildpolicy import fetch_file, repository_files
+    url = f"https://github.com/{info['full_name']}"
+    every = repository_files(url, head)
+    if not every:
+        return False
+    root = result["root_dir"].strip("/")
+    files = {f[len(root) + 1:] if root else f for f in every if not root or f.startswith(root + "/")}
+    cache = {}
+
+    def read(path):
+        if path not in cache:
+            cache[path] = fetch_file(url, head, f"{root}/{path}" if root else path)
+        return cache[path]
+    try:
+        unsafe = projectscan.unsafe_reason(files, read)
+        framework, sub = (None, "") if unsafe else projectscan.detect(files, read)
+        if framework == "compose":
+            inner = {f[len(sub) + 1:] for f in files if f.startswith(sub + "/")} if sub else files
+            c = projectscan.classify(inner, (lambda p: read(f"{sub}/{p}")) if sub else read)
+            category, detail = c["category"], c["detail"]
+        elif framework in (None, "docs"):
+            category = "unsafe" if unsafe else "non_web"
+            detail = unsafe or projectscan.unsupported_reason(files, read) or (
+                f"no web app found ({projectscan.describe_non_web(files)})")
+        else:
+            category, detail = "ready", FRAMEWORKS[framework]["name"] + " app"
+    except Exception:                                  # detection only proposes; never block the form
+        return False
+    if sub:
+        result["root_dir"] = "/".join(x for x in (root, sub) if x)
+        detail = f"in {sub}/: {detail}"
+    result.update(category=category, detection=detail, files=sorted(projectscan.top_level(files))[:40])
+    _set_framework(result, framework if category != "unsafe" else None)
+    return True
 
 
 def _inspect_gitlab(info, result, timeout, token):
@@ -298,12 +472,12 @@ def _inspect_gitlab(info, result, timeout, token):
         result["reachable"] = False
         return result
     meta = r.json()
-    result.update(default_branch=meta.get("default_branch") or "main", description=meta.get("description") or "",
-                  stars=meta.get("star_count", 0), private=meta.get("visibility") != "public",
-                  reachable=True, external_id=str(meta.get("id") or ""))
-    br = _gl(f"/projects/{pid}/repository/branches", timeout, token, {"per_page": 100})
-    if br.status_code == 200:
-        result["branches"] = [b["name"] for b in br.json()] or [result["default_branch"]]
+    result.update(description=meta.get("description") or "", stars=meta.get("star_count", 0),
+                  private=meta.get("visibility") != "public", reachable=True, external_id=str(meta.get("id") or ""))
+    found = list_branches(info["full_name"], "gitlab", token, timeout)
+    if found["empty"]:
+        return _empty(result)
+    _use_branches(result, found, False)
     tree = _gl(f"/projects/{pid}/repository/tree", timeout, token,
                {"ref": result["default_branch"], "per_page": 100})
     files = {f["name"] for f in tree.json()} if tree.status_code == 200 and isinstance(tree.json(), list) else set()
@@ -316,7 +490,9 @@ def _inspect_gitlab(info, result, timeout, token):
                 pkg = json.loads(base64.b64decode(pr.json().get("content", "")).decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 pkg = None
-    result["framework"] = detect_framework(pkg, files)
+    framework = detect_framework(pkg, files)
+    # detect_framework falls back to "static": confirmed only when there is a page to serve.
+    _set_framework(result, None if framework == "static" and "index.html" not in files else framework)
     result["files"] = sorted(files)[:40]
     cm = _gl(f"/projects/{pid}/repository/commits", timeout, token,
              {"ref_name": result["default_branch"], "per_page": 1})
@@ -365,18 +541,26 @@ def default_branch(full_name: str, timeout: float = 10.0) -> str | None:
     return (smart_refs(full_name, timeout) or {}).get("HEAD->")
 
 
-def _inspect_github_raw(info, result, timeout, branch=None):
-    """Detection when the GitHub API is unavailable: the marker files are read from
-    raw.githubusercontent.com, which has no hourly limit. Only public repositories."""
+def _inspect_github_raw(info, result, timeout):
+    """Detection when the GitHub API is unavailable: the branches come from git's own protocol, the file
+    list from the source archive and the files from raw.githubusercontent.com, none of which has the
+    hourly limit. Only public repositories."""
     from concurrent.futures import ThreadPoolExecutor
 
     from .projectscan import choose
-    if not branch:
-        branch = result["default_branch"] if info.get("tree_path") else default_branch(info["full_name"], timeout)
-    if not branch:
+    refs = smart_refs(info["full_name"], timeout)
+    if refs is None:
         result["reachable"] = False
         return result
-    result.update(default_branch=branch, branches=[branch], reachable=True)
+    found = _smart_answer(refs)
+    result.update(reachable=True, detected_without_api=True)
+    if found["empty"]:
+        return _empty(result)
+    _use_branches(result, found, info.get("tree_path"))
+    branch = result["default_branch"]
+    head = found["heads"].get(branch)
+    if head and _classify(info, result, head):
+        return result
     prefix = f"{result['root_dir']}/" if result["root_dir"] else ""
 
     def get(name):
@@ -387,12 +571,9 @@ def _inspect_github_raw(info, result, timeout, branch=None):
             return name, None
         return name, (r.text[:65536] if r.status_code == 200 else None)
     with ThreadPoolExecutor(8) as pool:
-        found = {n: t for n, t in pool.map(get, RAW_PROBES) if t is not None}
-    result["framework"] = choose(set(found), found.get) or "static"
-    if result["framework"] in ("docs", "static"):
-        _detect_in_folder(info, result)
-    result["files"] = sorted(found)
-    result["detected_without_api"] = True
+        probed = {n: t for n, t in pool.map(get, RAW_PROBES) if t is not None}
+    _set_framework(result, choose(set(probed), probed.get))
+    result["files"] = sorted(probed)
     return result
 
 
@@ -427,30 +608,6 @@ def smart_refs(full_name: str, timeout: float = 10.0) -> dict | None:
         if re.fullmatch(rb"[0-9a-f]{40}", sha):
             refs[ref.decode("utf-8", "replace")] = sha.decode()
     return refs
-
-
-def _detect_in_folder(info, result):
-    """Only docs (a README, notebooks) or nothing at the top: an app one or two folders down (forgeops/
-    holding a compose stack) is what the student deploys, so the form proposes it and its folder.
-    One file-list request (the archive when the API limit is used up); public repositories only."""
-    from .buildpolicy import fetch_file, repository_files
-    from .projectscan import _has_site, detect
-    branch = result["default_branch"]
-    sha = branch_head(info["full_name"], branch)
-    url = f"https://github.com/{info['full_name']}"
-    every = repository_files(url, sha) if sha else None
-    if not every:
-        return
-    root = result["root_dir"].strip("/")
-    files = {f[len(root) + 1:] if root else f for f in every if not root or f.startswith(root + "/")}
-    if result["framework"] == "static" and _has_site(files):
-        return                                                 # a real static site
-    try:
-        framework, sub = detect(files, lambda p: fetch_file(url, sha, f"{root}/{p}" if root else p))
-    except Exception:                                          # detection only proposes; never block the form
-        return
-    if framework and sub:
-        result.update(framework=framework, root_dir="/".join(x for x in (root, sub) if x))
 
 
 def branch_head(full_name: str, branch: str, timeout: float = 10.0) -> str | None:

@@ -13,7 +13,8 @@ from .crypto import secrets_for
 from .auth import current_user, login_required
 from .db import audit, get_db, utcnow
 from .composegen import coolify_reserved
-from .gitinfo import FRAMEWORKS, GitError, clean_root_dir, inspect_repo, parse_repo, resolve_tree
+from .gitinfo import (EMPTY_REPO, FRAMEWORKS, GitError, clean_root_dir, inspect_repo, list_branches, parse_repo,
+                      resolve_tree)
 from .plans import PlanBlocked
 from .providers import account_for, token_for, token_for_project
 from .ratelimit import rate_limit
@@ -241,6 +242,8 @@ def trigger_deployment(db, project, *, target="production", branch=None, trigger
                                                     exact=provider == engine.COOLIFY)
             if commit_sha is None:
                 # A real build is pinned to an exact commit: never build a made-up one.
+                if _no_commits(project, token):
+                    raise GitError(EMPTY_REPO)
                 raise GitError(f"Codeskys could not find branch '{branch}' of {project['repo_full_name']} on "
                                "GitHub. Check the branch name in Project → Settings and that the repository "
                                "is public, then deploy again.")
@@ -301,10 +304,30 @@ def git_inspect():
             branch = branch or "main"
             return jsonify(repo={**info, "default_branch": branch, "branches": [branch], "framework": "static",
                                  "reachable": None, "description": "", "root_dir": root})
-        _deployable_repo(get_db(), parse_repo(url))
-        return jsonify(repo=inspect_repo(url))
+        info = parse_repo(url)
+        _deployable_repo(get_db(), info)
+        # The student's connected account sees their private repositories (and has its own API limit).
+        token = _git_token(get_db(), current_user(), request.args.get("provider") or info["provider"])
+        return jsonify(repo=inspect_repo(url, token=token))
     except GitError as exc:
         return err(str(exc), 422)
+
+
+def _no_commits(project, token) -> bool:
+    """True only when the provider confirms the repository is empty (any doubt: False)."""
+    provider = project["git_provider"] if project["git_provider"] in ("github", "gitlab") else "github"
+    try:
+        return list_branches(project["repo_full_name"], provider, token, timeout=5)["empty"]
+    except (GitError, requests.RequestException, KeyError, TypeError):
+        return False
+
+
+def _git_token(db, user, provider):
+    """The user's connected-account token for ``provider``, or None (public repositories need none)."""
+    if provider not in ("github", "gitlab"):
+        return None
+    acc = account_for(db, user["id"], provider)
+    return token_for(db, acc) if acc else None
 
 
 # ------------------------------------------------------------------ overview
@@ -402,6 +425,26 @@ def create_project():
             return err(f"Your {user['plan'].title()} plan allows {limit} project{'s' if limit != 1 else ''}. "
                        "Delete one or upgrade.", 402)
     framework = data.get("framework") or "static"
+    branch = str(data.get("branch") or link_branch or "").strip()[:100]
+    if framework == "auto" and current_app.config.get("GIT_LOOKUPS", True) and repo["provider"] in ("github", "gitlab"):
+        # "Automatic": decided here, from the code, before anything is created (the same detection the
+        # form shows). A repository without commits has nothing to deploy.
+        token = _git_token(db, user, data.get("git_provider") or repo["provider"])
+        try:
+            seen = inspect_repo(data.get("repo_url", "") if link_root else repo["url"], token=token)
+        except GitError as exc:
+            return err(str(exc), 422)
+        if seen["empty"]:
+            return err(EMPTY_REPO, 422)
+        if seen["detected"]:
+            framework = seen["framework"]
+            root_dir = root_dir or seen["root_dir"]
+            branch = branch or seen["default_branch"] or ""
+        elif seen["detection"]:
+            return err(seen["detection"], 422)
+    if framework == "auto":
+        return err("Codeskys could not check the repository right now, so it cannot pick the framework. "
+                   "Try again in a moment.", 503)
     if framework not in FRAMEWORKS:
         return err("Unknown framework preset.")
     slug = _unique_slug(db, slugify(data.get("slug") or name))
@@ -437,7 +480,7 @@ def create_project():
         "git_account_id, git_provider, repo_external_id, is_private, webhook_secret, ttl_hours, limits_memory, limits_cpus) "
         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (user["id"], name, slug, str(data.get("description") or "")[:300], repo["url"], repo["full_name"],
-         str(data.get("branch") or link_branch or "main").strip()[:100], framework, root_dir,
+         branch or "main", framework, root_dir,
          fields["install_command"], fields["build_command"], fields["output_dir"], fields["start_command"], port,
          str(data.get("node_version") or "20.x"), secrets.token_urlsafe(24), now, now,
          account["id"] if account else None, git_provider, str(data.get("repo_external_id") or "")[:64],

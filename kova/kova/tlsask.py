@@ -107,3 +107,9 @@ def app_gate():
                            home=current_app.config.get("PUBLIC_URL") or "https://codeskys.com")
     return html, code, {"Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8",
                         "X-Robots-Tag": "noindex"}
+
+
+# Caddy's forward_auth copies the visitor's headers, so a WebSocket request to an app (Streamlit,
+# Socket.IO, ...) reaches the gate as an upgrade request. Werkzeug answers those with 400 on a rule
+# that is not marked websocket=True, and Caddy would return that 400 to the visitor. Same gate, same checks.
+bp.add_url_rule("/internal/app-gate", endpoint="app_gate_ws", view_func=app_gate, websocket=True)

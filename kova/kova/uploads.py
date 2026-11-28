@@ -390,13 +390,10 @@ def source_plan(zip_path: Path, root_dir: str = ""):
             framework, inner_root = choose(rel, read), ""
             if framework in (None, "docs") and not sub:
                 # Nothing to run at the top, but an app one or two folders down (backend/, app/web/).
-                from .projectscan import nested_root
-                inner_root = nested_root(rel)
-                if inner_root:
-                    inner = choose({p[len(inner_root) + 1:] for p in rel if p.startswith(inner_root + "/")},
-                                   lambda p: read(f"{inner_root}/{p}"))
-                    if inner and inner not in ("docs", "static"):
-                        return {"root": root.rstrip("/"), "framework": inner, "root_dir": inner_root}
+                from .projectscan import nested_app
+                inner, inner_root = nested_app(rel, read, skip=("docs", "static"))
+                if inner:
+                    return {"root": root.rstrip("/"), "framework": inner, "root_dir": inner_root}
     except (zipfile.BadZipFile, OSError, RuntimeError):
         return None
     fw = FRAMEWORKS.get(framework or "")
@@ -738,8 +735,10 @@ def _queue_upload(db, project, user_id, tmp: Path, filename: str):
         if plan.get("root_dir") and not project["root_dir"]:
             db.execute("UPDATE projects SET root_dir = ? WHERE id = ?", (plan["root_dir"], project["id"]))
             project = db.execute("SELECT * FROM projects WHERE id = ?", (project["id"],)).fetchone()
+        from .projectscan import own_settings
         current = FRAMEWORKS.get(project["framework"], FRAMEWORKS["static"])
-        customised = any(project[k] for k in ("install_command", "build_command", "output_dir", "start_command")) \
+        # A command equal to the preset's default (what the forms fill in) is not the student's own.
+        customised = any(own_settings(project).values()) \
             or (project["port"] and int(project["port"]) != int(current["port"]))
         if not customised or framework_family(project["framework"]) != framework_family(detected):
             # Untouched settings follow the upload; a different kind of project starts from its preset.

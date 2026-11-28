@@ -8,7 +8,8 @@ translated into a new one that Codeskys writes from data structures (like compos
 * privileged mode, host networking/PID/IPC, added capabilities, devices, the Docker socket,
   extra hosts and intentionally vulnerable lab images are refused;
 * bind mounts, custom networks and published host ports are dropped (the containers already
-  hold the code; Codeskys routes the one public service itself); named volumes are kept;
+  hold the code; Codeskys routes the one public service itself); named volumes are kept; a
+  service that mounts its own build context (``.:/app``) gets that folder copied into its image;
 * the public service is renamed ``app`` (the only name the edge routes) and every service gets
   the platform hardening and its own share of the plan's memory/CPU.
 
@@ -37,7 +38,11 @@ DEPENDS_CONDITIONS = ("service_started", "service_healthy", "service_completed_s
 VULNERABLE = re.compile(r"juice-?shop|\bdvwa\b|webgoat|metasploitable|mutillidae|\bbwapp\b|hackazon|vulhub|"
                         r"\bdvna\b|nodegoat|railsgoat|vulnerable-?app|damn-?vulnerable", re.I)
 # Preferred names for the public service, in order.
-WEB_NAMES = ("app", "web", "frontend", "client", "ui", "site", "www", "api", "backend", "server")
+WEB_NAMES = ("app", "web", "frontend", "client", "ui", "site", "www", "dashboard", "api", "backend", "server")
+# Admin, BI and monitoring tools with a page of their own (Superset next to a Streamlit dashboard): never the
+# project's public page when the student's own app is there, and not started when nothing uses them.
+ADMIN_TOOLS = re.compile(r"superset|pgadmin|adminer|grafana|prometheus|kibana|metabase|jupyter|mailhog|mailpit|"
+                         r"mongo-?express|phpmyadmin|redis-?commander|flower|portainer|redash|airflow", re.I)
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 _VOLUME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
@@ -62,6 +67,30 @@ IGNORED_KEYS = {"restart", "container_name", "networks", "labels", "stdin_open",
                 "mac_address", "dns", "dns_search", "expose", "ports", "profiles", "develop", "x-develop"}
 KEPT_KEYS = {"build", "image", "command", "entrypoint", "environment", "depends_on", "healthcheck",
              "volumes", "working_dir", "user"}
+# extra_hosts that only name the Docker host ("host.docker.internal:host-gateway", the usual way to
+# reach a local Ollama or database) are dropped instead of refused: on Codeskys the name then does
+# not resolve and the server stays unreachable. Any other extra_hosts entry is still refused.
+_HOST_ALIAS = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+
+
+def _host_gateway_only(raw) -> list:
+    """The host names of an extra_hosts value whose every entry maps a name to host-gateway, else []."""
+    if isinstance(raw, dict):
+        pairs = [(str(k), v) for k, v in raw.items()]
+    elif isinstance(raw, list):
+        pairs = []
+        for entry in raw:
+            if not isinstance(entry, str):
+                return []
+            m = re.fullmatch(r"\s*([^:=\s]+)\s*[:=]\s*(\S+)\s*", entry)
+            if not m:
+                return []
+            pairs.append((m.group(1), m.group(2)))
+    else:
+        return []
+    if not pairs or any(not _HOST_ALIAS.match(n) or v != "host-gateway" for n, v in pairs):
+        return []
+    return [n for n, _ in pairs]
 
 
 class ComposePlanError(ValueError):
@@ -222,8 +251,9 @@ def _depends_on(raw, service: str) -> dict:
     return out
 
 
-def _volumes(raw, service: str, warnings: list) -> list:
-    """Named volumes only: [(volume name, absolute container path)]."""
+def _volumes(raw, service: str, warnings: list, binds: list | None = None) -> list:
+    """Named volumes only: [(volume name, absolute container path)]. Project-relative bind mounts
+    go to ``binds`` as (folder relative to the project, container path) when it is given."""
     out = []
     for entry in raw or []:
         if isinstance(entry, dict):
@@ -239,10 +269,21 @@ def _volumes(raw, service: str, warnings: list) -> list:
             out.append((source, target))
         elif kind in ("bind", "volume") and not source and _ABS.match(target):
             continue                           # anonymous volume: the container's own layer is enough
+        elif binds is not None and kind == "bind" and source.startswith(".") and _ABS.match(target) \
+                and _relative(source) is not None:
+            binds.append((_relative(source), target))
         else:
             warnings.append(f"{service}: the mount {source or '?'} -> {target or '?'} is not used (your files are "
                             "already inside the image; only named volumes are kept)")
     return out
+
+
+def _relative(source: str):
+    """'./src/' -> 'src', '.' -> '' ; None for anything outside the project."""
+    path = source.removeprefix("./").strip("/") if source not in (".", "./") else ""
+    if path and (not _PATH.match(path) or ".." in path.split("/")):
+        return None
+    return path
 
 
 # ---------------------------------------------------------------- planning
@@ -274,6 +315,15 @@ def plan(doc: dict, files: set, base: str = "") -> dict:
     for name, svc in raw_services.items():
         if not _NAME.match(name):
             raise ComposePlanError(f"The service name {name[:40]!r} must use lowercase letters, digits, '-' or '_'.")
+        aliases = _host_gateway_only(svc.get("extra_hosts"))
+        if aliases:
+            svc = {k: v for k, v in svc.items() if k != "extra_hosts"}
+            uses = sorted(k for k, v in (svc.get("environment") or {}).items()
+                          if isinstance(v, str) and any(a in v for a in aliases)) \
+                if isinstance(svc.get("environment"), dict) else []
+            warnings.append(f"{name}: extra_hosts {', '.join(aliases)} removed (Codeskys services cannot reach the "
+                            "server itself)" + (f"; {', '.join(uses)} points there, so set it in Project → Settings "
+                                                "to an address the app can reach" if uses else ""))
         unsafe = sorted(k for k in svc if k in UNSAFE_KEYS and svc[k] not in (None, False, [], {}))
         if unsafe:
             raise ComposePlanError(f"The service {name} asks for {', '.join(unsafe)}, which would give it access "
@@ -281,11 +331,12 @@ def plan(doc: dict, files: set, base: str = "") -> dict:
         for k in svc:
             if k not in KEPT_KEYS and k not in IGNORED_KEYS and k not in UNSAFE_KEYS:
                 warnings.append(f"{name}: '{k}' is ignored")
+        binds = []
         entry = {"name": name, "environment": _env(svc.get("environment"), name),
                  "command": _words(svc.get("command"), f"The command of {name}"),
                  "entrypoint": _words(svc.get("entrypoint"), f"The entrypoint of {name}"),
                  "healthcheck": _healthcheck(svc.get("healthcheck"), name),
-                 "volumes": _volumes(svc.get("volumes"), name, warnings),
+                 "volumes": _volumes(svc.get("volumes"), name, warnings, binds),
                  "ports": [p for p in (_port(x) for x in (svc.get("ports") or [])) if p],
                  "expose": [p for p in (_port(x) for x in (svc.get("expose") or [])) if p]}
         for key in ("working_dir",):
@@ -355,6 +406,20 @@ def plan(doc: dict, files: set, base: str = "") -> dict:
             entry.update(kind="data", image=f"{repo}:{tag or 'latest'}", repo=repo)
         else:
             raise ComposePlanError(f"The service {name} has neither build nor image.")
+        # "- .:/app" is the usual live-code setup: the service runs files its Dockerfile may never
+        # copy (PulseIQ's dashboard: app.py). Codeskys cannot mount server folders, so the service's
+        # own build context is copied into its image at that path instead (engine._compose_plan).
+        unused = []
+        for folder, target in binds:
+            if entry["kind"] == "build" and folder == entry["context"] and "source_mount" not in entry \
+                    and not entry["target"]:
+                entry["source_mount"] = target
+            else:
+                unused.append(f"{folder or '.'} -> {target}")
+        if unused:
+            warnings.append(f"{name}: the mount{'s' if len(unused) > 1 else ''} {', '.join(unused)} "
+                            f"{'are' if len(unused) > 1 else 'is'} not used (Codeskys cannot mount files or folders "
+                            "of the server; only named volumes are kept)")
         services.append(entry)
     names = {s["name"] for s in services}
     for s in services:
@@ -366,6 +431,12 @@ def plan(doc: dict, files: set, base: str = "") -> dict:
         raise ComposePlanError("No service built from your code publishes a port, so there is no web page to show. "
                                "Add ports: [\"<port>\"] to the service that serves the website.")
     public_name = public["name"]
+    needed = {d for s in services for d in s["depends_on"]}
+    for s in [s for s in services if s is not public and s["ports"] and _admin_tool(s) and s["name"] not in needed]:
+        services.remove(s)
+        names.discard(s["name"])
+        warnings.append(f"{s['name']} was not started: it is a separate tool with its own page, and a Codeskys "
+                        f"project publishes one page ({public_name}). Run it on your own computer if you need it")
     if public_name != "app" and "app" in names:
         raise ComposePlanError("A service other than the public one is named 'app'; rename it (Codeskys uses 'app' "
                                "for the service that serves the website).")
@@ -471,17 +542,21 @@ def _own_dockerfile(files, repo: str) -> str:
     return ""
 
 
+def _admin_tool(service) -> bool:
+    return bool(ADMIN_TOOLS.search(" ".join(str(service.get(k) or "") for k in ("name", "context", "image"))))
+
+
 def _public(services):
+    """The service that serves the website: the student's own app before an admin tool, a known web
+    name first, then one built from the project folder itself, then the first in the file."""
     candidates = [s for s in services if s["kind"] == "build" and s["ports"]]
     if not candidates:
         candidates = [s for s in services if s["kind"] == "build" and s["expose"]]
     if not candidates:
         return None
-    for name in WEB_NAMES:
-        for s in candidates:
-            if s["name"] == name:
-                return s
-    return candidates[0]
+    rank = {n: i for i, n in enumerate(WEB_NAMES)}
+    return min(candidates, key=lambda s: (_admin_tool(s), rank.get(s["name"], len(rank)), bool(s.get("context")),
+                                          candidates.index(s)))
 
 
 def lab_refusal(what: str, joiner: str = ", ") -> ComposePlanError:

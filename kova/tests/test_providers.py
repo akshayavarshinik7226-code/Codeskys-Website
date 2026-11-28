@@ -116,10 +116,16 @@ class ProviderConnectionTests(PlatformCase):
             repos = self.client.get("/api/git/github/repos").get_json()["repos"]
         self.assertEqual(repos[0]["full_name"], "student1/site")
         self.assertTrue(repos[0]["private"])
-        with mock.patch("kova.providers.requests.get",
-                        return_value=FakeResponse([{"name": "main"}, {"name": "dev"}])):
-            branches = self.client.get("/api/git/github/branches?repo=student1/site").get_json()["branches"]
-        self.assertEqual(branches, ["main", "dev"])
+        found = {"branches": ["main", "dev"], "default_branch": "main", "empty": False, "heads": {}}
+        with mock.patch("kova.providers.list_branches", return_value=found) as lb:
+            body = self.client.get("/api/git/github/branches?repo=student1/site").get_json()
+        self.assertEqual((body["branches"], body["default_branch"], body["empty"]), (["main", "dev"], "main", False))
+        self.assertTrue(lb.call_args.args[2], "the connected account's token is used")
+        empty = {"branches": [], "default_branch": None, "empty": True, "heads": {}}
+        with mock.patch("kova.providers.list_branches", return_value=empty):
+            body = self.client.get("/api/git/github/branches?repo=student1/site").get_json()
+        self.assertEqual((body["branches"], body["empty"]), ([], True))
+        self.assertIn("no commits yet", body["reason"])
 
     def test_disconnect(self):
         self.as_student()
