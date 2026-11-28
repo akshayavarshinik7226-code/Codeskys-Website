@@ -16,6 +16,9 @@ live run is named. No VPS, container, DNS, payment or production data was touche
 * **Next, in order:**
   1. Browser check of the merged dashboard (import → analyse button → deploy → failed-deploy diagnosis card →
      settings → outgoing webhooks → tokens) — required by the owner's UX rule before any release.
+     **Backend half done 28 Nov:** `scratchpad/ux_api_smoke.py` drove every API these screens call against a
+     local server (throwaway instance): 25/25 passed. The visual check is still open — the Claude in Chrome
+     extension was not connected.
   2. ~~Phase 8 rules on live uploads~~ done (`uploads.site_rules`, test_upload_rules). Retire the V2 artifact store
      (`statichost` publisher) once nothing needs it.
   3. Phase 4: GitLab/Bitbucket builds are allowed by `composegen.is_pinned_context` but have never been run
@@ -90,7 +93,8 @@ routes' live equivalents are covered by `test_uploads`/`test_upload_builds`), `t
 | 4 | GitHub private via GitHub App | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | test_providers; OAuth secret not set on VPS |
 | 4 | GitLab / Bitbucket build contexts | IMPLEMENTED BUT NOT LIVE VERIFIED | test_composegen; never built on Coolify |
 | 4 | ZIP upload (static + runnable) | IMPLEMENTED AND VERIFIED (pre) | test_uploads, test_upload_builds; live since 14 Nov |
-| 4 | Git LFS, submodules, tag/commit picker, Bitbucket OAuth, webhook replay protection | NOT IMPLEMENTED | |
+| 4 | Incoming webhooks: GitHub HMAC-SHA256, GitLab token (constant-time), replay/duplicate delivery ids ignored | IMPLEMENTED AND VERIFIED (pre) | `kova/webhooks.py`; tests/test_providers.py |
+| 4 | Git LFS, submodules, tag/commit picker, Bitbucket OAuth/webhooks | NOT IMPLEMENTED | |
 | 5 | Framework presets (22) | IMPLEMENTED AND VERIFIED (pre) | 46/46 local E2E (19 Nov); see FRAMEWORK_MATRIX |
 | 5 | Go, Rust, Ruby, .NET, Deno, Bun presets | NOT IMPLEMENTED (Dockerfile path only) | |
 | 6 | Repository analysis (multi-app, env, DBs, confidence) | IMPLEMENTED AND VERIFIED (V2, reconciled) | test_analyzer; opt-in UI not yet browser-checked |
@@ -127,6 +131,7 @@ routes' live equivalents are covered by `test_uploads`/`test_upload_builds`), `t
 | Baseline, live tree before any change | `cd kova && python -m pytest -q` | **719 passed**, 514 subtests, 413 s |
 | After the textual V2 merge (before fixes 6–12) | same | 22 failed, 762 passed (all failures in V2 test files; none in live tests) |
 | Targeted after fixes | `pytest tests/test_analyzer.py tests/test_outhooks.py tests/test_cli.py tests/test_sysmetrics.py tests/test_migration_v14.py tests/test_static_hosting.py` | 17 + 10 + 4 + 3 + 2 + 19 passed |
+| Dashboard API smoke, local server :5077 | `python -I ux_api_smoke.py http://127.0.0.1:5077` | **25/25 passed** (upload→ready→/live, rules, log search/download, diagnosis, webhooks + SSRF refusal, read-token 403 on deploy, OpenAPI, admin metrics, student 403) |
 | Final full suite (after all fixes) | `cd kova && python -m pytest -q` | **783 passed, 0 failed**, 596 subtests, 1135 s |
 
 Not executed in V3: browser E2E, framework builds on Docker, staging, any VPS command.
