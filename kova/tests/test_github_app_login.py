@@ -131,7 +131,7 @@ class GitHubAppLoginTests(PlatformCase):
 
         def worker():
             c = connect(self.app.config["DATABASE"])
-            with self.app.test_request_context(), mock.patch("kova.providers.requests.post", side_effect=post):
+            with self.app.test_request_context():
                 results.append(providers.token_for(c, stale))
             c.close()
         # REFRESH2 is the stored one now; make it valid for exactly one refresh in this round.
@@ -145,8 +145,11 @@ class GitHubAppLoginTests(PlatformCase):
             return FakeResponse({"access_token": ACCESS1, "expires_in": 28800, "refresh_token": REFRESH1})
         post = post2
         threads = [threading.Thread(target=worker) for _ in range(6)]
-        for th in threads: th.start()
-        for th in threads: th.join()
+        # One patch around all threads: mock.patch entered/exited in parallel threads can restore
+        # another thread's mock and leave requests.post patched for every later test.
+        with mock.patch("kova.providers.requests.post", side_effect=lambda url, **kw: post(url, **kw)):
+            for th in threads: th.start()
+            for th in threads: th.join()
         conn.close()
         self.assertEqual(results, [ACCESS1] * 6, "six parallel requests all get the refreshed token")
         self.assertEqual(len(calls), 1)

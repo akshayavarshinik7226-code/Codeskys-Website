@@ -40,7 +40,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         # counted by their own address (not one shared address for everybody).
         from werkzeug.middleware.proxy_fix import ProxyFix
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=int(app.config["TRUSTED_PROXIES"]))
+    # Refuse oversized bodies before Flask spools them to disk (ZIP uploads are the largest request).
+    if not app.config.get("MAX_CONTENT_LENGTH"):
+        app.config["MAX_CONTENT_LENGTH"] = (max(int(app.config.get("MAX_UPLOAD_MB", 100)),
+                                                int(app.config.get("UPLOAD_MAX_MB", 50))) + 1) * 1024 * 1024
     dbmod.migrate(app.config["DATABASE"])
+    from . import logsafety
+    logsafety.configure(app.config)
     app.teardown_appcontext(dbmod.close_db)
     _bootstrap_admin(app)
 
@@ -58,10 +64,16 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .tlsask import bp as tlsask_bp
     from .uploads import bp as uploads_bp
     from .upi import bp as upi_bp
+    from .statichost import bp as statichost_bp
+    from .outhooks import bp as outhooks_bp
+    from .sysmetrics import bp as sysmetrics_bp
+    from .apidocs import VersionPrefix, bp as apidocs_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
-                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, uploads_bp, upi_bp):
+                      providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, uploads_bp, upi_bp,
+                      statichost_bp, outhooks_bp, sysmetrics_bp, apidocs_bp):
         app.register_blueprint(blueprint)
+    app.wsgi_app = VersionPrefix(app.wsgi_app)
 
     # Job handlers register themselves on import; the worker needs them loaded.
     from . import engine  # noqa: F401
@@ -85,6 +97,28 @@ def create_app(test_config: dict | None = None) -> Flask:
         return jsonify(error=f"That upload is larger than the {app.config['MAX_UPLOAD_MB']} MB limit."), 413
 
     @app.before_request
+    def static_site_host():
+        """<slug>.<STATIC_SITES_DOMAIN> serves that project's uploaded site (separate origin, no sandbox)."""
+        domain = app.config.get("STATIC_SITES_DOMAIN")
+        host = (request.host or "").split(":", 1)[0].lower()
+        if not domain or not host.endswith("." + domain) or request.method not in ("GET", "HEAD"):
+            return None
+        slug = host[: -len(domain) - 1]
+        if "." in slug:
+            return None
+        from .db import get_db
+        from .statichost import serve
+        db = get_db()
+        p = db.execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
+        d = db.execute("SELECT * FROM deployments WHERE id = ? AND status = 'ready' AND provider = 'static' "
+                       "AND artifact_digest != ''",
+                       (p["current_deployment_id"],)).fetchone() if p and p["current_deployment_id"] else None
+        if d is None:
+            return ("No live site here.", 404, {"Content-Type": "text/plain; charset=utf-8"})
+        g.static_prefix = ""
+        return serve(app.config, p, d, request.path, sandbox=False)
+
+    @app.before_request
     def bearer_token():
         header = request.headers.get("Authorization", "")
         if not (request.path.startswith("/api/") and header.startswith("Bearer kova_")):
@@ -95,6 +129,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         row = db.execute("SELECT * FROM api_tokens WHERE token_hash = ?", (token_hash(header[7:].strip()),)).fetchone()
         if row is None or (row["expires_at"] and row["expires_at"] < utcnow()):
             return jsonify(error="Invalid or expired API token."), 401
+        scope = row["scope"] if "scope" in row.keys() else "full"
+        if scope != "full":
+            from .account import DEPLOY_WRITE
+            writes = request.method not in SAFE_METHODS
+            if request.path.startswith(("/api/admin", "/api/tokens", "/api/account", "/api/billing")) \
+                    or request.path.rstrip("/") == "/api/projects/upload" or (
+                    writes and (scope == "read" or not request.path.rstrip("/").endswith(DEPLOY_WRITE))):
+                return jsonify(error=f"This API token has the '{scope}' scope and cannot do that."), 403
         db.execute("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", (utcnow(), row["id"]))
         db.commit()
         g.token_uid = row["user_id"]
@@ -136,6 +178,13 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.after_request
     def security_headers(resp):
+        if "static_prefix" in g:
+            # An uploaded static site: its own (sandboxed) policy from kova.statichost stands; the
+            # dashboard's CSP would both break the site and drop the sandbox that isolates it.
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            return resp
         resp.headers["X-Content-Type-Options"] = "nosniff"
         if getattr(g, "live_site", False):
             return resp  # uploaded sites set their own, stricter headers
@@ -166,6 +215,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         if request.path.startswith("/api/"):
             return jsonify(error="Not found."), 404
         return "Not found", 404
+
 
     @app.errorhandler(405)
     def not_allowed(_e):

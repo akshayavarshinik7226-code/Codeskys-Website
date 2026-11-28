@@ -173,4 +173,15 @@ def build_config() -> dict:
         # Wildcard domain for live links, e.g. "apps.codeskys.com" gives
         # https://<name>.apps.codeskys.com/. Empty = links look like /live/<name>/.
         "SITES_DOMAIN": os.environ.get("KOVA_SITES_DOMAIN", "").strip().lower().strip("."),
+        # Static hosting for ZIP / drag-and-drop uploads (served by Codeskys itself, no container).
+        "UPLOAD_MAX_MB": int(os.environ.get("KOVA_UPLOAD_MAX_MB", "50")),
+        "ARTIFACT_DIR": os.environ.get("KOVA_ARTIFACT_DIR", "").strip() or str(instance / "artifacts"),
+        "UPLOAD_DIR": os.environ.get("KOVA_UPLOAD_DIR", "").strip() or str(instance / "artifact-uploads"),
+        # Keep this many published static versions per project for instant rollback.
+        "ARTIFACT_RETENTION": int(os.environ.get("KOVA_ARTIFACT_RETENTION", "5")),
+        # Optional separate registrable domain for uploaded sites, e.g. "codeskys.site": sites are then
+        # also served at https://<slug>.codeskys.site/ (needs wildcard DNS + proxy route to Codeskys).
+        "STATIC_SITES_DOMAIN": os.environ.get("KOVA_STATIC_SITES_DOMAIN", "").strip().lower().strip("."),
+        # Outgoing webhooks: refuse private/loopback targets (SSRF). Only tests turn this off.
+        "WEBHOOK_ALLOW_PRIVATE": os.environ.get("KOVA_WEBHOOK_ALLOW_PRIVATE", "0") == "1",
     }

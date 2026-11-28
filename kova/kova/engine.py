@@ -243,6 +243,8 @@ def client_for(conn, app_config):
 # ---------------------------------------------------------------- db helpers
 
 def _log(conn, dep_id, line, level="info", stage=""):
+    from .logsafety import redact_for_deployment
+    line = redact_for_deployment(conn, None, dep_id, str(line))
     conn.execute("INSERT INTO deploy_logs (deployment_id, ts, level, stage, line) VALUES (?,?,?,?,?)",
                  (dep_id, utcnow(), level, stage, line[:4000]))
     conn.commit()
@@ -331,6 +333,10 @@ def _finish(conn, dep, project, status, url=None, error=None):
                      (dep["id"], utcnow(), project["id"]))
         conn.commit()
     link = f"#/projects/{project['slug']}/deployments/{dep['id']}"
+    if status in ("ready", "failed", "cancelled"):
+        from .outhooks import deployment_event
+        fresh = conn.execute("SELECT * FROM deployments WHERE id = ?", (dep["id"],)).fetchone()
+        deployment_event(conn, fresh or dep, project, f"deploy.{status}")
     sim = " (simulated)" if dep["provider"] == SIMULATOR else ""
     if status == "ready":
         _notify(conn, project["owner_id"], "deploy.ready", f"{project['name']} is live{sim}",
@@ -349,7 +355,8 @@ def enqueue_deploy(conn, dep_id):
 def resolve_commit(project, branch, token=None, exact=False):
     """Real head commit when the provider is reachable, else a placeholder (simulator only).
     ``exact``: a real build needs the real commit, so ``(None, "")`` instead of a placeholder."""
-    c = latest_commit(project["repo_full_name"], branch, token=token)
+    provider = _col(project, "git_provider", "") or "github"
+    c = latest_commit(project["repo_full_name"], branch, token=token, provider=provider)
     if c:
         return c["sha"], c["message"]
     return (None, "") if exact else (secrets.token_hex(20), "")
@@ -535,6 +542,9 @@ def run_deployment(conn, app_config, payload, beat):
         return
     if not dep["started_at"]:
         _set(conn, dep_id, status="building", stage="initializing", started_at=utcnow())
+        from .outhooks import deployment_event
+        deployment_event(conn, conn.execute("SELECT * FROM deployments WHERE id = ?", (dep_id,)).fetchone(),
+                         project, "deploy.started")
     else:
         _set(conn, dep_id, status="building")
     dep = conn.execute("SELECT * FROM deployments WHERE id = ?", (dep_id,)).fetchone()
@@ -623,6 +633,8 @@ def expire_deployment(conn, app_config, payload, beat):
             note = f"{note} Removal will be retried automatically."
     elif dep["provider"] == SIMULATOR:
         note = "Simulated deployment expired; it no longer serves."
+    elif dep["provider"] == "static":
+        note = "Static site expired; it no longer serves. Its files are removed by the retention policy."
     if revoked:
         note = f"{note} {revoked}"
     conn.execute("UPDATE deployments SET status='expired', stage='expired', expired_at=?, teardown_note=? "
@@ -635,6 +647,9 @@ def expire_deployment(conn, app_config, payload, beat):
     conn.execute("INSERT INTO audit_log (ts, action, target, detail, project_id) VALUES (?,?,?,?,?)",
                  (utcnow(), "deploy.expired", f"#{dep['number']}", note[:200], project["id"]))
     conn.commit()
+    from .outhooks import deployment_event
+    deployment_event(conn, conn.execute("SELECT * FROM deployments WHERE id = ?", (dep_id,)).fetchone(),
+                     project, "deploy.expired")
     _notify(conn, project["owner_id"], "deploy.expired", f"{project['name']} has expired",
             "Your free 24 hours have ended, so the link now shows a 404 page. "
             "Upgrade your plan to bring this project back online.",
@@ -2043,3 +2058,7 @@ def _stop_unready_app(conn, api, dep_id, project):
                            "Fix the problem and deploy again.", "warn", "deploying")
     conn.execute("UPDATE projects SET app_state = 'stopped' WHERE id = ?", (project["id"],))
     conn.commit()
+
+
+# Handlers in other modules register on import; a stand-alone worker only imports this module.
+from . import outhooks as _outhooks  # noqa: E402,F401

@@ -137,14 +137,20 @@ class InputValidation(unittest.TestCase):
             with self.subTest(over=over), self.assertRaises(ComposeError):
                 doc(**over)
 
-    def test_only_pinned_github_contexts(self):
-        for url, sha in (("https://gitlab.com/a/b", SHA), ("http://github.com/a/b", SHA),
+    def test_only_pinned_public_git_host_contexts(self):
+        for url, sha in (("https://gitlab.example.com/a/b", SHA), ("http://github.com/a/b", SHA),
                          ("https://github.com/a/b/../c", SHA), ("https://github.com/a/b", "main"),
-                         ("https://github.com/a/b", "a" * 39)):
+                         ("https://github.com/a/b", "a" * 39), ("https://gitlab.com/a/../b", SHA),
+                         ("https://bitbucket.org/a/b/c", SHA), ("https://evil.com/github.com/a/b", SHA),
+                         ("https://github.com.evil.com/a/b", SHA), ("https://gitlab.com/a", SHA)):
             with self.subTest(url=url, sha=sha), self.assertRaises(ComposeError):
                 composegen.build_context(url, sha)
         self.assertEqual(composegen.build_context("https://github.com/a/b.git", SHA),
                          f"https://github.com/a/b.git#{SHA}")
+        self.assertEqual(composegen.build_context("https://gitlab.com/grp/sub/b", SHA, "apps/web"),
+                         f"https://gitlab.com/grp/sub/b.git#{SHA}:apps/web")
+        self.assertEqual(composegen.build_context("https://bitbucket.org/team/b", SHA),
+                         f"https://bitbucket.org/team/b.git#{SHA}")
 
     def test_output_is_valid_json(self):
         json.loads(composegen.render(doc()))
@@ -244,8 +250,11 @@ class CoolifyServiceCompose(unittest.TestCase):
                                     "CODESKYS_RUNTIME_SECRET", "PORT"])["services"]["app"]["environment"]
         self.assertEqual(env, {"API_URL": "${API_URL}", "PORT": "3000"})
 
-    def test_only_pinned_github_contexts(self):
-        for ctx in ("/srv/local/app", "https://github.com/a/b.git", "https://gitlab.com/a/b.git#" + SHA):
+    def test_only_pinned_public_git_host_contexts(self):
+        service_doc(app_context="https://gitlab.com/a/b.git#" + SHA)          # allowed since v2
+        for ctx in ("/srv/local/app", "https://github.com/a/b.git", "https://gitlab.example.com/a/b.git#" + SHA,
+                    "https://github.com/a/../b.git#" + SHA, "https://github.com//a/b.git#" + SHA,
+                    "https://github.com/a/b.git#" + SHA + ":../x", "https://github.com/a/b.git#" + SHA + " --x"):
             with self.subTest(ctx=ctx), self.assertRaises(ComposeError):
                 service_doc(app_context=ctx)
 

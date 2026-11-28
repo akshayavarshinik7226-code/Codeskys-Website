@@ -378,6 +378,17 @@ class UploadContextTests(unittest.TestCase):
                 check("POST", "/services", {}, self.body(host + "/internal/build-source/7/" + "b" * 43 + ".tar.gz"),
                       cfg)
 
+    def test_github_contexts_must_be_pinned_without_traversal(self):
+        good = "https://github.com/a/b.git#" + "a" * 40
+        doc = compose(app_context=good)
+        check("POST", "/services", {}, create_body(docker_compose_raw=b64(doc)), CFG)
+        for bad in ("https://github.com/a/../b.git#" + "a" * 40, "https://github.com/a/b.git#" + "a" * 40 + ":../x",
+                    "https://github.com/a/b.git#main", "https://github.com/a/b.git#" + "a" * 40 + " --x"):
+            with self.subTest(context=bad), self.assertRaises(Refused):
+                text = composegen.render(doc).replace(good, bad)
+                check("POST", "/services", {},
+                      create_body(docker_compose_raw=base64.b64encode(text.encode()).decode()), CFG)
+
     def test_without_a_configured_address_no_upload_context_passes(self):
         with self.assertRaises(Refused):
             check("POST", "/services", {}, self.body(self.BASE + "/internal/build-source/7/" + "b" * 43 + ".tar.gz"),

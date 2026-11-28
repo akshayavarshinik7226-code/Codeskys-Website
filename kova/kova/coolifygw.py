@@ -45,7 +45,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .composegen import build_contexts, ComposeError, assert_safe_service, coolify_reserved
+from .composegen import build_contexts, ComposeError, assert_safe_service, coolify_reserved, is_pinned_context
 
 MAX_BODY = 1 << 20
 _UUID = r"[a-z0-9]{8,64}"
@@ -153,7 +153,8 @@ def check_service(body, cfg: dict, create: bool) -> None:
     doc = _compose(body["docker_compose_raw"]) if "docker_compose_raw" in body else None
     if doc is not None:
         for context in build_contexts(doc):
-            if not context.startswith("https://github.com/"):
+            # A GitHub repository pinned to a commit (no "..", no option-like text), as composegen builds it.
+            if not (context.startswith("https://github.com/") and is_pinned_context(context)):
                 # An uploaded project: only ever from the configured website address, never another host.
                 base = cfg.get("build_source_url", "")
                 _need(base and context.startswith(base + "/internal/build-source/"),

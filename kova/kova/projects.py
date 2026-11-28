@@ -1,4 +1,5 @@
 """Projects, deployments, environment variables, domains, deploy hooks and analytics."""
+import json
 import re
 import secrets
 import sqlite3
@@ -98,7 +99,9 @@ def slugify(text: str) -> str:
 
 def _unique_slug(db, base):
     slug, n = base, 2
-    while db.execute("SELECT 1 FROM projects WHERE slug = ?", (slug,)).fetchone():
+    system = _system_domain(db)
+    while db.execute("SELECT 1 FROM projects WHERE slug = ?", (slug,)).fetchone() or \
+            db.execute("SELECT 1 FROM domains WHERE hostname = ?", (f"{slug}.{system}",)).fetchone():
         slug = f"{base}-{n}"
         n += 1
     return slug
@@ -194,6 +197,8 @@ def _project_public(p, db=None, full=False):
         "github_app_installation": bool(p["github_installation_id"]),
     }
     out["app_state"] = p["app_state"] or None
+    out["source"] = p["source_type"]
+    out["spa_fallback"] = bool(p["spa_fallback"])
     out["ttl_hours"] = p["ttl_hours"]
     if full:
         out.update({k: p[k] for k in ("root_dir", "install_command", "build_command", "output_dir", "start_command",
@@ -218,8 +223,19 @@ def _project_public(p, db=None, full=False):
     return out
 
 
+def config_snapshot(project) -> str:
+    """The build settings a deployment is made with (no secrets: env var *names* only)."""
+    keys = ("framework", "root_dir", "install_command", "build_command", "output_dir", "start_command", "port",
+            "node_version", "limits_memory", "limits_cpus", "ttl_hours", "branch", "source_type")
+    snap = {k: project[k] for k in keys if k in project.keys()}
+    db = get_db()
+    snap["env_keys"] = [r["key"] for r in db.execute(
+        "SELECT key FROM env_vars WHERE project_id = ? ORDER BY key", (project["id"],)).fetchall()]
+    return json.dumps(snap, sort_keys=True)
+
+
 def trigger_deployment(db, project, *, target="production", branch=None, trigger="manual", user_id=None,
-                       commit_sha=None, commit_message=None):
+                       commit_sha=None, commit_message=None, artifact_digest=""):
     """Create a deployment row and hand it to the durable queue.
 
     Shared by the API, the webhooks and the CI hook, so every path gets the same
@@ -245,7 +261,7 @@ def trigger_deployment(db, project, *, target="production", branch=None, trigger
                 if _no_commits(project, token):
                     raise GitError(EMPTY_REPO)
                 raise GitError(f"Codeskys could not find branch '{branch}' of {project['repo_full_name']} on "
-                               "GitHub. Check the branch name in Project → Settings and that the repository "
+                               f"{(project['git_provider'] or 'github').title()}. Check the branch name in Project → Settings and that the repository "
                                "is public, then deploy again.")
         else:
             commit_sha, msg = secrets.token_hex(20), ""
@@ -258,16 +274,17 @@ def trigger_deployment(db, project, *, target="production", branch=None, trigger
                         (project["id"],)).fetchone()["n"]
     cur = db.execute(
         "INSERT INTO deployments (project_id, number, status, stage, target, branch, commit_sha, commit_message, "
-        "trigger, triggered_by, provider, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "trigger, triggered_by, provider, created_at, artifact_digest, config_snapshot) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (project["id"], number, "queued", "queued", target, branch, commit_sha, commit_message or "", trigger,
-         user_id, provider, utcnow()))
+         user_id, provider, utcnow(), artifact_digest or "", config_snapshot(project)))
     db.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (utcnow(), project["id"]))
     db.commit()
     dep_id = cur.lastrowid
     db.execute("INSERT INTO deploy_logs (deployment_id, ts, level, stage, line) VALUES (?,?,?,?,?)",
                (dep_id, utcnow(), "info", "queued",
                 f"Deployment #{number} queued ({trigger}, {target}, branch {branch}) on the "
-                f"{'live' if provider == engine.COOLIFY else 'simulator'} engine"))
+                f"{ {engine.COOLIFY: 'live', 'static': 'static hosting'}.get(provider, 'simulator') } engine"))
     db.commit()
     engine.enqueue_deploy(db, dep_id)
     return dep_id
@@ -309,6 +326,25 @@ def git_inspect():
         # The student's connected account sees their private repositories (and has its own API limit).
         token = _git_token(get_db(), current_user(), request.args.get("provider") or info["provider"])
         return jsonify(repo=inspect_repo(url, token=token))
+    except GitError as exc:
+        return err(str(exc), 422)
+
+
+@bp.get("/git/analyze")
+@login_required
+def git_analyze():
+    """Detect every app in a repository and how Codeskys would build it. Never runs repository code."""
+    from .gitinfo import analyze_remote
+    if rate_limit(get_db(), f"analyze:{current_user()['id']}", 20, 60):
+        return err("Too many repository analyses. Wait a minute and try again.", 429)
+    url = request.args.get("url", "")
+    branch = (request.args.get("branch") or "").strip()[:100] or None
+    if not current_app.config.get("GIT_LOOKUPS", True):
+        return err("Repository analysis is turned off on this server (KOVA_GIT_LOOKUPS=0).", 503)
+    try:
+        info = parse_repo(url)
+        token = _git_token(get_db(), current_user(), info["provider"])
+        return jsonify(analysis=analyze_remote(url, branch=branch, token=token))
     except GitError as exc:
         return err(str(exc), 422)
 
@@ -467,6 +503,8 @@ def create_project():
     if git_provider not in ("github", "gitlab"):
         git_provider = "github" if repo["provider"] == "git" else repo["provider"]
     account = account_for(db, user["id"], git_provider) if git_provider in ("github", "gitlab") else None
+    if is_private and git_provider == "bitbucket":
+        return err("Private Bitbucket repositories are not supported yet. Make it public or use GitHub/GitLab.", 409)
     if is_private and account is None:
         return err(f"This repository is private. Connect your {git_provider.title()} account first.", 409)
     if is_private and engine.active_provider(db, current_app.config) == engine.COOLIFY:
@@ -576,7 +614,7 @@ def update_project(slug):
         except (TypeError, ValueError, AssertionError):
             return err("Port must be between 1 and 65535.")
         updates["port"] = port
-    for flag in ("auto_deploy", "preview_deploys", "is_paused"):
+    for flag in ("auto_deploy", "preview_deploys", "is_paused", "spa_fallback"):
         if flag in data:
             updates[flag] = 1 if data[flag] else 0
     if "ttl_hours" in data:
@@ -711,6 +749,8 @@ def delete_project(slug):
     db.commit()
     from . import uploads
     uploads.remove_project_files(current_app.config, p["id"])
+    from .statichost import remove_project as remove_artifacts
+    remove_artifacts(current_app.config, p["id"])
     audit("project.deleted", actor_id=current_user()["id"], target=slug, ip=request.remote_addr)
     return jsonify(ok=True)
 
@@ -837,8 +877,7 @@ def get_deployment(dep_id):
     if d is None:
         return err("Deployment not found.", 404)
     after = request.args.get("after", 0, type=int)
-    logs = get_db().execute("SELECT id, ts, level, stage, line FROM deploy_logs WHERE deployment_id = ? AND id > ? "
-                            "ORDER BY id LIMIT 2000", (dep_id, after)).fetchall()
+    logs = _safe_logs(d, p, after)
     user = get_db().execute("SELECT name FROM users WHERE id = ?", (d["triggered_by"],)).fetchone() \
         if d["triggered_by"] else None
     ahead = get_db().execute("SELECT COUNT(*) AS n FROM deployments WHERE status IN ('queued','building') "
@@ -846,14 +885,107 @@ def get_deployment(dep_id):
     access = plans.state(get_db(), p)
     latest_id = get_db().execute("SELECT MAX(id) AS m FROM deployments WHERE project_id = ?", (p["id"],)).fetchone()["m"]
     clock = access["expires_at"] if access["is_free"] else None
-    return jsonify(access=access, live_url=live_url(p, d),
-                   deployment=_dep_public(d, clock, latest_id) | {"is_current": p["current_deployment_id"] == d["id"],
-                                                "builds_ahead": ahead,
-                                                "triggered_by": user["name"] if user else None,
-                                                "project_slug": p["slug"], "project_name": p["name"],
-                                                "repo_url": p["repo_url"]},
-                   logs=[dict(r) for r in logs] if _is_admin() else
-                   [dict(r) | {"line": for_student(r["line"])} for r in logs])
+    admin = _is_admin()
+    body = dict(access=access, live_url=live_url(p, d),
+                deployment=_dep_public(d, clock, latest_id) | {"is_current": p["current_deployment_id"] == d["id"],
+                                             "builds_ahead": ahead,
+                                             "triggered_by": user["name"] if user else None,
+                                             "project_slug": p["slug"], "project_name": p["name"],
+                                             "repo_url": p["repo_url"], "config": _snapshot(d)},
+                logs=logs if admin else [r | {"line": for_student(r["line"])} for r in logs])
+    if d["status"] == "failed" and after == 0:
+        body["diagnosis"] = _diagnosis_for(d, p, admin)
+    return jsonify(**body)
+
+
+def _diagnosis_for(d, p, admin):
+    """Rule-based explanation of a failure (kova.diagnose); students see support-safe text only."""
+    from .diagnose import diagnose
+    items = diagnose(_safe_logs(d, p, 0, limit=20000), d["error"] or "")
+    if admin:
+        return items
+    return [f | {"title": for_student(f["title"]), "suggestion": for_student(f["suggestion"]),
+                 "evidence": for_student(f.get("evidence") or "")} for f in items]
+
+
+def _snapshot(d):
+    try:
+        return json.loads(d["config_snapshot"]) if d["config_snapshot"] else None
+    except ValueError:
+        return None
+
+
+def _safe_logs(d, p, after=0, limit=2000, q="", level=""):
+    """Log lines with secrets redacted again at read time (older lines may predate a secret)."""
+    from .logsafety import project_secrets, redact
+    sql = "SELECT id, ts, level, stage, line FROM deploy_logs WHERE deployment_id = ? AND id > ?"
+    args = [d["id"], after]
+    if level in ("info", "warn", "error", "success"):
+        sql += " AND level = ?"
+        args.append(level)
+    sql += " ORDER BY id LIMIT ?"
+    args.append(limit)
+    secrets = project_secrets(get_db(), current_app.config, p["id"])
+    rows = []
+    for r in get_db().execute(sql, args).fetchall():
+        row = dict(r)
+        row["line"] = redact(row["line"], secrets)
+        if q and q.lower() not in row["line"].lower():
+            continue
+        rows.append(row)
+    return rows
+
+
+@bp.get("/deployments/<int:dep_id>/logs")
+@login_required
+def deployment_logs(dep_id):
+    """Searchable, filterable log. ``?q=text&level=error&after=<id>``; ``?download=1`` returns a text file."""
+    d, p = _load_deployment(dep_id)
+    if d is None:
+        return err("Deployment not found.", 404)
+    q = (request.args.get("q") or "")[:200]
+    rows = _safe_logs(d, p, request.args.get("after", 0, type=int), limit=20000, q=q,
+                      level=request.args.get("level", ""))
+    if not _is_admin():
+        rows = [r | {"line": for_student(r["line"])} for r in rows]
+    if request.args.get("download"):
+        text = "\n".join(f"{r['ts']} [{r['level']}] [{r['stage']}] {r['line']}" for r in rows) + "\n"
+        return current_app.response_class(text, mimetype="text/plain", headers={
+            "Content-Disposition": f'attachment; filename="{p["slug"]}-deploy-{d["number"]}.log"'})
+    return jsonify(logs=rows, count=len(rows))
+
+
+@bp.get("/deployments/<int:dep_id>/diagnosis")
+@login_required
+def deployment_diagnosis(dep_id):
+    d, p = _load_deployment(dep_id)
+    if d is None:
+        return err("Deployment not found.", 404)
+    return jsonify(status=d["status"], diagnosis=_diagnosis_for(d, p, _is_admin()))
+
+
+@bp.get("/deployments/<int:a_id>/compare/<int:b_id>")
+@login_required
+def compare_deployments(a_id, b_id):
+    """What changed between two deployments of the same project: commit, settings and env var names."""
+    a, pa = _load_deployment(a_id)
+    b, pb = _load_deployment(b_id)
+    if a is None or b is None or pa["id"] != pb["id"]:
+        return err("Both deployments must exist and belong to the same project.", 404)
+    sa, sb = _snapshot(a) or {}, _snapshot(b) or {}
+    changes = []
+    for key in sorted(set(sa) | set(sb)):
+        if key == "env_keys":
+            continue
+        if sa.get(key) != sb.get(key):
+            changes.append({"setting": key, "from": sa.get(key), "to": sb.get(key)})
+    ea, eb = set(sa.get("env_keys") or []), set(sb.get("env_keys") or [])
+    return jsonify(
+        a=_dep_public(a), b=_dep_public(b), settings_changed=changes,
+        env_added=sorted(eb - ea), env_removed=sorted(ea - eb),
+        commit_changed=a["commit_sha"] != b["commit_sha"],
+        snapshots_available=bool(sa) and bool(sb),
+        duration_ms_delta=(b["duration_ms"] or 0) - (a["duration_ms"] or 0) if a["duration_ms"] and b["duration_ms"] else None)
 
 
 @bp.post("/deployments/<int:dep_id>/cancel")
@@ -911,6 +1043,11 @@ def promote(dep_id):
         except GitError as exc:
             return err(str(exc), _status_of(exc))
         return jsonify(deployment_id=new_id, mode="rebuild")
+    if d["provider"] == "static" and d["artifact_digest"]:
+        from .statichost import artifact_dir
+        import os
+        if not os.path.isdir(artifact_dir(current_app.config, p["id"], d["id"])):
+            return err("This version was removed by the retention policy. Upload it again to restore it.", 409)
     db.execute("UPDATE projects SET current_deployment_id = ?, updated_at = ? WHERE id = ?", (d["id"], utcnow(), p["id"]))
     db.commit()
     audit("deploy.promoted", actor_id=current_user()["id"], target=f"#{d['number']}", project_id=p["id"])
@@ -1189,6 +1326,10 @@ def add_domain(slug):
     if not HOST_RE.match(host):
         return err("Enter a domain like www.example.com")
     db = get_db()
+    reserved = {_system_domain(db), current_app.config.get("SYSTEM_DOMAIN", "codeskys.com"),
+                current_app.config.get("STATIC_SITES_DOMAIN", "")} - {""}
+    if any(host == d or host.endswith("." + d) for d in reserved):
+        return err("Codeskys subdomains are assigned automatically; add a domain you own instead.", 422)
     if db.execute("SELECT 1 FROM domains WHERE hostname = ?", (host,)).fetchone():
         return err("That domain is already attached to a project.", 409)
     db.execute("INSERT INTO domains (project_id, hostname, status, verify_token, created_at) VALUES (?,?,?,?,?)",

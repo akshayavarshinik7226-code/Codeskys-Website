@@ -1,0 +1,3303 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Codeskys API",
+  "version": "1",
+  "description": "Authenticate with `Authorization: Bearer kova_\u2026` (Settings \u2192 API tokens). Token scopes: full, deploy, read. Generated from the server's route table."
+ },
+ "servers": [
+  {
+   "url": "/"
+  }
+ ],
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "error"
+    ]
+   }
+  }
+ },
+ "security": [
+  {
+   "bearer": []
+  }
+ ],
+ "paths": {
+  "/api/v1/account": {
+   "patch": {
+    "summary": "update profile",
+    "description": "",
+    "tags": [
+     "account"
+    ],
+    "parameters": [],
+    "operationId": "account.update_profile.patch",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/account/password": {
+   "post": {
+    "summary": "change password",
+    "description": "",
+    "tags": [
+     "account"
+    ],
+    "parameters": [],
+    "operationId": "account.change_password.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/activity": {
+   "get": {
+    "summary": "activity",
+    "description": "",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "account.activity.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/authorization": {
+   "get": {
+    "summary": "Whether the website is configured for authz. Never returns the key.",
+    "description": "Whether the website is configured for authz. Never returns the key.",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.authorization_status.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/billing": {
+   "get": {
+    "summary": "admin payments",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "billing.admin_payments.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/billing/payments/{ref}/refund": {
+   "post": {
+    "summary": "admin refund",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "billing.admin_refund.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/deployments": {
+   "get": {
+    "summary": "Every deployment on the platform, filterable \u2014 including expired ones.",
+    "description": "Every deployment on the platform, filterable \u2014 including expired ones.",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.all_deployments.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/deployments/{dep_id}/expire": {
+   "post": {
+    "summary": "Expire a deployment now: tear down its Coolify application and mark it expired.",
+    "description": "Expire a deployment now: tear down its Coolify application and mark it expired.",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "dep_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "admin.force_expire.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/github/installations/{installation_id}/repositories": {
+   "get": {
+    "summary": "Repository picker for a codeskys-deploy installation. Admin-only until the",
+    "description": "Repository picker for a codeskys-deploy installation. Admin-only until the\nwebsite can prove a user owns an installation (GitHub user authorization),\notherwise anyone who guessed an installation id could list private repo names.",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "installation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "admin.installation_repositories.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/integrations": {
+   "get": {
+    "summary": "integrations",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.integrations.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/integrations/coolify": {
+   "post": {
+    "summary": "save coolify",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.save_coolify.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/integrations/coolify/test": {
+   "post": {
+    "summary": "test coolify",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.test_coolify.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/integrations/provider": {
+   "post": {
+    "summary": "set provider",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.set_provider.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/overview": {
+   "get": {
+    "summary": "Everything an operator needs on one screen: usage, failures, queue, expiry.",
+    "description": "Everything an operator needs on one screen: usage, failures, queue, expiry.",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.platform_overview.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/projects": {
+   "get": {
+    "summary": "all projects",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.all_projects.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/projects/{slug}/authorization": {
+   "post": {
+    "summary": "Admin: link a website project to an EXISTING authz project (prj_...), or",
+    "description": "Admin: link a website project to an EXISTING authz project (prj_...), or\nunlink it with an empty id. The repository is verified with GitHub by authz.",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "admin.link_authorization.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/projects/{slug}/authorization/register": {
+   "post": {
+    "summary": "Admin: create a NEW authz project for a website project (new users only;",
+    "description": "Admin: create a NEW authz project for a website project (new users only;\nthe 48 existing student projects link with their credential instead).",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "admin.register_authorization.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/projects/{slug}/suspend": {
+   "post": {
+    "summary": "Suspend (or restore) a project everywhere: authz refuses its credentials",
+    "description": "Suspend (or restore) a project everywhere: authz refuses its credentials\nwithin seconds, and the website pauses deployments.",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "admin.suspend_project.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/queue": {
+   "get": {
+    "summary": "queue view",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.queue_view.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/queue/{job_id}/retry": {
+   "post": {
+    "summary": "retry job",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "admin.retry_job.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/settings": {
+   "get": {
+    "summary": "get platform settings",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.get_platform_settings.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "save platform settings",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.save_platform_settings.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/system": {
+   "get": {
+    "summary": "system",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "sysmetrics.system.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/system/history": {
+   "get": {
+    "summary": "history",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "sysmetrics.history.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/users": {
+   "get": {
+    "summary": "users",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.users.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "add user",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [],
+    "operationId": "admin.add_user.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/admin/users/{uid}": {
+   "patch": {
+    "summary": "edit user",
+    "description": "",
+    "tags": [
+     "admin"
+    ],
+    "parameters": [
+     {
+      "name": "uid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "admin.edit_user.patch",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/analytics": {
+   "get": {
+    "summary": "analytics",
+    "description": "",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "projects.analytics.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/login": {
+   "post": {
+    "summary": "login",
+    "description": "",
+    "tags": [
+     "auth"
+    ],
+    "parameters": [],
+    "operationId": "auth.login.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/logout": {
+   "post": {
+    "summary": "logout",
+    "description": "",
+    "tags": [
+     "auth"
+    ],
+    "parameters": [],
+    "operationId": "auth.logout.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/me": {
+   "get": {
+    "summary": "me",
+    "description": "",
+    "tags": [
+     "auth"
+    ],
+    "parameters": [],
+    "operationId": "auth.me.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/register": {
+   "post": {
+    "summary": "Create a normal student account; public registration can never grant admin.",
+    "description": "Create a normal student account; public registration can never grant admin.",
+    "tags": [
+     "auth"
+    ],
+    "parameters": [],
+    "operationId": "auth.register.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/billing": {
+   "get": {
+    "summary": "billing home",
+    "description": "",
+    "tags": [
+     "billing"
+    ],
+    "parameters": [],
+    "operationId": "billing.billing_home.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/billing/orders": {
+   "post": {
+    "summary": "create order",
+    "description": "",
+    "tags": [
+     "billing"
+    ],
+    "parameters": [],
+    "operationId": "billing.create_order.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/billing/payments/{ref}": {
+   "get": {
+    "summary": "payment status",
+    "description": "",
+    "tags": [
+     "billing"
+    ],
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "billing.payment_status.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/billing/verify": {
+   "post": {
+    "summary": "verify",
+    "description": "",
+    "tags": [
+     "billing"
+    ],
+    "parameters": [],
+    "operationId": "billing.verify.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments": {
+   "get": {
+    "summary": "all deployments",
+    "description": "",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [],
+    "operationId": "projects.all_deployments.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments/{a_id}/compare/{b_id}": {
+   "get": {
+    "summary": "What changed between two deployments of the same project: commit, settings and env var names.",
+    "description": "What changed between two deployments of the same project: commit, settings and env var names.",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [
+     {
+      "name": "a_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "b_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.compare_deployments.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments/{dep_id}": {
+   "get": {
+    "summary": "get deployment",
+    "description": "",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [
+     {
+      "name": "dep_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.get_deployment.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments/{dep_id}/cancel": {
+   "post": {
+    "summary": "cancel deployment",
+    "description": "",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [
+     {
+      "name": "dep_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.cancel_deployment.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments/{dep_id}/diagnosis": {
+   "get": {
+    "summary": "deployment diagnosis",
+    "description": "",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [
+     {
+      "name": "dep_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.deployment_diagnosis.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments/{dep_id}/logs": {
+   "get": {
+    "summary": "Searchable, filterable log. ``?q=text&level=error&after=<id>``; ``?download=1`` returns a text file.",
+    "description": "Searchable, filterable log. ``?q=text&level=error&after=<id>``; ``?download=1`` returns a text file.",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [
+     {
+      "name": "dep_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.deployment_logs.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments/{dep_id}/promote": {
+   "post": {
+    "summary": "Instant rollback / promote: point production at an earlier successful build.",
+    "description": "Instant rollback / promote: point production at an earlier successful build.",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [
+     {
+      "name": "dep_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.promote.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/deployments/{dep_id}/redeploy": {
+   "post": {
+    "summary": "redeploy",
+    "description": "",
+    "tags": [
+     "deployments"
+    ],
+    "parameters": [
+     {
+      "name": "dep_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.redeploy.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/frameworks": {
+   "get": {
+    "summary": "frameworks",
+    "description": "",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "projects.frameworks.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/{provider}": {
+   "delete": {
+    "summary": "disconnect",
+    "description": "",
+    "tags": [
+     "git"
+    ],
+    "parameters": [
+     {
+      "name": "provider",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "providers.disconnect.delete",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/{provider}/authorize": {
+   "get": {
+    "summary": "authorize",
+    "description": "",
+    "tags": [
+     "git"
+    ],
+    "parameters": [
+     {
+      "name": "provider",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "providers.authorize.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/{provider}/branches": {
+   "get": {
+    "summary": "branches",
+    "description": "",
+    "tags": [
+     "git"
+    ],
+    "parameters": [
+     {
+      "name": "provider",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "providers.branches.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/{provider}/callback": {
+   "get": {
+    "summary": "callback",
+    "description": "",
+    "tags": [
+     "git"
+    ],
+    "parameters": [
+     {
+      "name": "provider",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "providers.callback.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/{provider}/repos": {
+   "get": {
+    "summary": "repos",
+    "description": "",
+    "tags": [
+     "git"
+    ],
+    "parameters": [
+     {
+      "name": "provider",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "providers.repos.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/analyze": {
+   "get": {
+    "summary": "Detect every app in a repository and how Codeskys would build it. Never runs repository code.",
+    "description": "Detect every app in a repository and how Codeskys would build it. Never runs repository code.",
+    "tags": [
+     "git"
+    ],
+    "parameters": [],
+    "operationId": "projects.git_analyze.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/inspect": {
+   "get": {
+    "summary": "git inspect",
+    "description": "",
+    "tags": [
+     "git"
+    ],
+    "parameters": [],
+    "operationId": "projects.git_inspect.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/git/providers": {
+   "get": {
+    "summary": "list providers",
+    "description": "",
+    "tags": [
+     "git"
+    ],
+    "parameters": [],
+    "operationId": "providers.list_providers.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/health": {
+   "get": {
+    "summary": "Unauthenticated liveness probe (no sensitive data).",
+    "description": "Unauthenticated liveness probe (no sensitive data).",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "status.health.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/hooks/deploy/{token}": {
+   "post": {
+    "summary": "Plain CI hook: no provider signature, so the secret URL is the only credential.",
+    "description": "Plain CI hook: no provider signature, so the secret URL is the only credential.",
+    "tags": [
+     "incoming webhooks"
+    ],
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "webhooks.generic.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/hooks/github/{hook_id}": {
+   "post": {
+    "summary": "github",
+    "description": "",
+    "tags": [
+     "incoming webhooks"
+    ],
+    "parameters": [
+     {
+      "name": "hook_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "webhooks.github.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/hooks/gitlab/{hook_id}": {
+   "post": {
+    "summary": "gitlab",
+    "description": "",
+    "tags": [
+     "incoming webhooks"
+    ],
+    "parameters": [
+     {
+      "name": "hook_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "webhooks.gitlab.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/hooks/razorpay": {
+   "post": {
+    "summary": "webhook",
+    "description": "",
+    "tags": [
+     "incoming webhooks"
+    ],
+    "parameters": [],
+    "operationId": "billing.webhook.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/notifications": {
+   "get": {
+    "summary": "notifications",
+    "description": "",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "account.notifications.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/notifications/read": {
+   "post": {
+    "summary": "mark read",
+    "description": "",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "account.mark_read.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/overview": {
+   "get": {
+    "summary": "overview",
+    "description": "",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "projects.overview.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/platform/status": {
+   "get": {
+    "summary": "Real status only. The engine is reported as not_configured until Phase 5 adds the live check.",
+    "description": "Real status only. The engine is reported as not_configured until Phase 5 adds the live check.\n\nStudents get neutral ``engine`` fields only; the ``coolify`` block (with its\ninternal host) is for administrators.",
+    "tags": [
+     "other"
+    ],
+    "parameters": [],
+    "operationId": "status.platform_status.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects": {
+   "get": {
+    "summary": "list projects",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [],
+    "operationId": "projects.list_projects.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "create project",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [],
+    "operationId": "projects.create_project.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}": {
+   "get": {
+    "summary": "get project",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.get_project.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "summary": "update project",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.update_project.patch",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "summary": "delete project",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.delete_project.delete",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/activity": {
+   "get": {
+    "summary": "project activity",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.project_activity.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/app": {
+   "get": {
+    "summary": "app status",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.app_status.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/app/{action}": {
+   "post": {
+    "summary": "app action",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "action",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.app_action.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/authorization/link": {
+   "post": {
+    "summary": "Link this project to the student's EXISTING Codeskys authorization.",
+    "description": "Link this project to the student's EXISTING Codeskys authorization.\n\nThe student proves ownership with their current ``DEPLOY_CREDENTIAL``. authz\nonly verifies it (never rotates, stores or returns it); the website never\nstores or logs it either. Strictly rate-limited against guessing.",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.link_my_authorization.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/deploy": {
+   "post": {
+    "summary": "deploy",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.deploy.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/deployments": {
+   "get": {
+    "summary": "project deployments",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.project_deployments.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/domains": {
+   "get": {
+    "summary": "list domains",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.list_domains.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "add domain",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.add_domain.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/domains/{dom_id}": {
+   "delete": {
+    "summary": "delete domain",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dom_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.delete_domain.delete",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/domains/{dom_id}/primary": {
+   "post": {
+    "summary": "primary domain",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dom_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.primary_domain.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/domains/{dom_id}/verify": {
+   "post": {
+    "summary": "verify domain",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dom_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.verify_domain.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/env": {
+   "get": {
+    "summary": "list env",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.list_env.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "add env",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.add_env.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/env/{env_id}": {
+   "delete": {
+    "summary": "delete env",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "env_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.delete_env.delete",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/env/{env_id}/reveal": {
+   "get": {
+    "summary": "reveal env",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "env_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "projects.reveal_env.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/forms": {
+   "get": {
+    "summary": "list forms",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "forms.list_forms.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "create form",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "forms.create_form.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/forms/{form_id}": {
+   "patch": {
+    "summary": "update form",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "form_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "forms.update_form.patch",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "summary": "delete form",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "form_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "forms.delete_form.delete",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/forms/{form_id}/submissions": {
+   "get": {
+    "summary": "form submissions",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "form_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "forms.form_submissions.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/hook/rotate": {
+   "post": {
+    "summary": "rotate hook",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.rotate_hook.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/transfer": {
+   "post": {
+    "summary": "transfer project",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "projects.transfer_project.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/upload": {
+   "post": {
+    "summary": "Publish a new version of an uploaded site.",
+    "description": "Publish a new version of an uploaded site.",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "statichost.upload_new_version.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/webhooks": {
+   "get": {
+    "summary": "list hooks",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "outhooks.list_hooks.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "add hook",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "outhooks.add_hook.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/webhooks/{hook_id}": {
+   "patch": {
+    "summary": "update hook",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "hook_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "outhooks.update_hook.patch",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "summary": "delete hook",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "hook_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "outhooks.delete_hook.delete",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/webhooks/{hook_id}/deliveries": {
+   "get": {
+    "summary": "hook deliveries",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "hook_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "outhooks.hook_deliveries.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/{slug}/webhooks/{hook_id}/test": {
+   "post": {
+    "summary": "test hook",
+    "description": "",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "hook_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "outhooks.test_hook.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/projects/upload": {
+   "post": {
+    "summary": "Create a new project from a ZIP (multipart field ``file``; optional ``name``).",
+    "description": "Create a new project from a ZIP (multipart field ``file``; optional ``name``).",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [],
+    "operationId": "statichost.create_from_upload.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public/forms/{public_key}": {
+   "post": {
+    "summary": "submit public form",
+    "description": "",
+    "tags": [
+     "public"
+    ],
+    "parameters": [
+     {
+      "name": "public_key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "operationId": "forms.submit_public_form.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tokens": {
+   "get": {
+    "summary": "list tokens",
+    "description": "",
+    "tags": [
+     "account"
+    ],
+    "parameters": [],
+    "operationId": "account.list_tokens.get",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "create token",
+    "description": "",
+    "tags": [
+     "account"
+    ],
+    "parameters": [],
+    "operationId": "account.create_token.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tokens/{tid}": {
+   "delete": {
+    "summary": "revoke token",
+    "description": "",
+    "tags": [
+     "account"
+    ],
+    "parameters": [
+     {
+      "name": "tid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "operationId": "account.revoke_token.delete",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/upload/inspect": {
+   "post": {
+    "summary": "Check a ZIP before deploying: safety, file count and what would be published. Nothing is kept.",
+    "description": "Check a ZIP before deploying: safety, file count and what would be published. Nothing is kept.",
+    "tags": [
+     "projects"
+    ],
+    "parameters": [],
+    "operationId": "statichost.inspect_upload.post",
+    "responses": {
+     "200": {
+      "description": "Success (JSON)"
+     },
+     "4XX": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -39,6 +39,22 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 _DEP = re.compile(r"^dep_[A-Za-z0-9]{6,28}$")
 _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _GITHUB = re.compile(r"^https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})$")
+# Public Git hosts a build context may point at (each pinned to a 40-hex commit).
+_GIT_HOSTS = {
+    "github": re.compile(r"^https://github\.com/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})$"),
+    "gitlab": re.compile(r"^https://gitlab\.com/((?:[A-Za-z0-9][A-Za-z0-9._-]{0,99}/){1,8}[A-Za-z0-9._-]{1,100})$"),
+    "bitbucket": re.compile(r"^https://bitbucket\.org/([A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100})$"),
+}
+PINNED_CONTEXT = re.compile(r"^https://(?:github\.com|gitlab\.com|bitbucket\.org)/[A-Za-z0-9._/-]{3,900}\.git"
+                            r"#[0-9a-f]{40}(?::[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*)?$")
+
+
+def is_pinned_context(value) -> bool:
+    if not (isinstance(value, str) and PINNED_CONTEXT.match(value)):
+        return False
+    repo, _, ref = value.split("://", 1)[1].partition("#")
+    segments = repo.split("/")[1:] + (ref.split(":", 1)[1].split("/") if ":" in ref else [])
+    return all(seg not in ("", ".", "..") for seg in segments)
 _IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{0,199}$")
 _NETWORK = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
 _MEMORY = re.compile(r"^\d{1,6}[kmgKMG]$")
@@ -86,14 +102,23 @@ _SUBDIR = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 def build_context(repo_url: str, commit_sha: str, subdir: str = "") -> str:
     """Docker git build context pinned to an exact commit (public repositories),
     optionally a sub-directory of it (the project's root directory)."""
-    m = _GITHUB.match((repo_url or "").rstrip("/").removesuffix(".git"))
-    if not m:
-        raise ComposeError("only https://github.com/<owner>/<repo> repositories are supported")
+    url = (repo_url or "").rstrip("/").removesuffix(".git")
+    host = path = None
+    for name, regex in _GIT_HOSTS.items():
+        m = regex.match(url)
+        if m and ".." not in m.group(1).split("/"):
+            host, path = url.split("/", 3)[2], m.group(1)
+            break
+    if not host:
+        raise ComposeError("only public GitHub, GitLab or Bitbucket repositories are supported")
     _check(_SHA, commit_sha, "commit sha (40 hex characters)")
     subdir = (subdir or "").strip().strip("/")
     if subdir and (not _SUBDIR.match(subdir) or ".." in subdir.split("/")):
         raise ComposeError("invalid root directory")
-    return f"https://github.com/{m.group(1)}/{m.group(2)}.git#{commit_sha}" + (f":{subdir}" if subdir else "")
+    out = f"https://{host}/{path}.git#{commit_sha}" + (f":{subdir}" if subdir else "")
+    if not is_pinned_context(out):
+        raise ComposeError("invalid repository path")
+    return out
 
 
 def generate(*, slug: str, deployment_id: str, repository_id: int, app_context: str,
@@ -116,7 +141,7 @@ def generate(*, slug: str, deployment_id: str, repository_id: int, app_context: 
     deployment_id = _check(_DEP, deployment_id, "deployment id")
     if not isinstance(repository_id, int) or repository_id < 1:
         raise ComposeError("invalid repository id")
-    if not (app_context.startswith("https://github.com/") and "#" in app_context):
+    if not is_pinned_context(app_context):
         _check(_PATH, app_context.replace("\\", "/") if not re.match(r"^[A-Za-z]:", app_context) else "/x",
                "local build context")
     _check(_IMAGE, runtime_image, "runtime image")
@@ -392,8 +417,8 @@ UPLOAD_CONTEXT = re.compile(r"^https?://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?/int
 
 
 def _allowed_context(context) -> bool:
-    return isinstance(context, str) and (
-        (context.startswith("https://github.com/") and "#" in context) or bool(UPLOAD_CONTEXT.match(context)))
+    """A pinned Git repository (no traversal, no option-like text) or an uploaded project's source."""
+    return isinstance(context, str) and (is_pinned_context(context) or bool(UPLOAD_CONTEXT.match(context)))
 _PLATFORM_ENV = ("PORT", "CODESKYS_RUNTIME_URL", "CODESKYS_RUNTIME_TOKEN")
 _SERVICE_APP_KEYS = {"build", "environment", "expose", "mem_limit", "cpus", "labels", "cap_drop",
                      "security_opt", "pids_limit", "restart", "init", "logging"}
@@ -414,7 +439,8 @@ def generate_service(*, slug: str, deployment: int, app_context: str, port: int 
     if not isinstance(deployment, int) or deployment < 1:
         raise ComposeError("invalid deployment number")
     if not _allowed_context(app_context):
-        raise ComposeError("the build context must be a pinned GitHub repository or an uploaded project")
+        raise ComposeError("the build context must be a pinned GitHub, GitLab or Bitbucket repository "
+                           "or an uploaded project")
     if not isinstance(port, int) or not 1 <= port <= 65535:
         raise ComposeError("invalid app port")
     if not re.match(r"^[A-Za-z0-9._/-]{1,120}$", dockerfile) or ".." in dockerfile:
@@ -474,9 +500,8 @@ def assert_safe_service(doc: dict) -> dict:
     build = app.get("build")
     need(isinstance(build, dict) and set(build) in (_BUILD_KEYS, _INLINE_BUILD_KEYS),
          "the app build may only set context and dockerfile (or a Codeskys-generated dockerfile_inline)")
-    need(isinstance(build.get("context"), str) and (build["context"].startswith("https://github.com/")
-                                                    or UPLOAD_CONTEXT.match(build["context"])),
-         "the build context must be a GitHub repository or an uploaded project")
+    need(_allowed_context(build.get("context")),
+         "the build context must be a GitHub, GitLab or Bitbucket repository or an uploaded project")
     if "dockerfile_inline" in build:
         problem = _inline_problem(build["dockerfile_inline"])
         need(not problem, f"inline Dockerfile: {problem}")

@@ -139,6 +139,34 @@ def fixtures(m: str) -> dict:
                               f"urlpatterns = [path('', lambda r: HttpResponse('<h1>{m}</h1>'))]\n",
             "config/wsgi.py": "import os\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')\n"
                               "from django.core.wsgi import get_wsgi_application\napplication = get_wsgi_application()\n"},
+        "fastapi": {
+            "requirements.txt": "fastapi==0.115.6\nuvicorn==0.34.0\n",
+            "main.py": "from fastapi import FastAPI\nfrom fastapi.responses import HTMLResponse\napp = FastAPI()\n\n"
+                       f"@app.get('/', response_class=HTMLResponse)\ndef index():\n    return '<h1>{m}</h1>'\n"},
+        "streamlit": {
+            # Streamlit renders in the browser; its HTML shell is served with HTTP 200. The marker is the page
+            # title set through the server's static index (checked via /healthz-like readiness + title).
+            "requirements.txt": "streamlit==1.41.1\n",
+            "app.py": f"import streamlit as st\nst.set_page_config(page_title='{m}')\nst.title('{m}')\n"},
+        "gradio": {
+            "requirements.txt": "gradio==5.9.1\n",
+            "app.py": f"import gradio as gr\nwith gr.Blocks(title='{m}') as demo:\n    gr.Markdown('# {m}')\n"
+                      "demo.launch()\n"},
+        "nestjs": {
+            # Plain JS Nest app (no TypeScript build step needed for the fixture): build copies src to dist.
+            "package.json": pkg({"build": "mkdir -p dist && cp src/main.js dist/main.js", "start": "node dist/main"},
+                                {"@nestjs/core": "10.4.15", "@nestjs/common": "10.4.15",
+                                 "@nestjs/platform-express": "10.4.15", "reflect-metadata": "0.2.2", "rxjs": "7.8.1"}),
+            "src/main.js": "require('reflect-metadata');\nconst { NestFactory } = require('@nestjs/core');\n"
+                           "const { Module, Controller, Get } = require('@nestjs/common');\n"
+                           f"class C {{ index() {{ return '<h1>{m}</h1>'; }} }}\n"
+                           "Get('/')(C.prototype, 'index', Object.getOwnPropertyDescriptor(C.prototype, 'index'));\n"
+                           "Controller()(C);\nclass M {}\nModule({ controllers: [C] })(M);\n"
+                           "NestFactory.create(M).then(a => a.listen(process.env.PORT || 3000, '0.0.0.0'));\n"},
+        "vite": {
+            "package.json": pkg({"build": "vite build"}, {}, {"vite": "5.4.11"}, type="module"),
+            "index.html": html(m, '<script type="module" src="/main.js"></script>'),
+            "main.js": f"document.body.insertAdjacentHTML('beforeend', '<p>{m} vite</p>');\n"},
         "docker": {
             "Dockerfile": "FROM python:3.12-slim-bookworm\nRUN useradd -u 10001 app\nWORKDIR /srv\nCOPY index.html .\n"
                           "USER 10001\nEXPOSE 3000\nCMD [\"python\", \"-m\", \"http.server\", \"3000\"]\n",

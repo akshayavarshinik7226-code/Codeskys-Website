@@ -102,7 +102,7 @@
   function fwLogo(fw, cls) {
     const letters = { nextjs: "N", react: "⚛", cra: "⚛", vue: "V", nuxt: "N", svelte: "S", angular: "A", astro: "A",
       gatsby: "G", node: "⬡", flask: "Fl", fastapi: "Fa", streamlit: "St", django: "Dj", docker: "D", static: "{}", auto: "✦",
-      spring: "Sp", laravel: "La", php: "P" };
+      spring: "Sp", laravel: "La", php: "P", gradio: "Gr", nestjs: "Ne", dash: "Da", upload: "⇪" };
     return '<span class="fw-logo fw-' + fw + " " + (cls || "") + '">' + (letters[fw] || "{}") + "</span>";
   }
   // Branch field: the repository's branches (default first) and "Other branch…" to type one.
@@ -832,6 +832,7 @@
     { name: "Python Flask", fw: "flask", desc: "Minimal Python web app served with Gunicorn.", repo: "https://github.com/heroku/python-getting-started", tags: ["Python"] },
     { name: "Static HTML", fw: "static", desc: "A plain HTML/CSS/JS site served straight from your repo.", repo: "https://github.com/cloudacademy/static-website-example", tags: ["Static"] },
   ];
+
   function renderTemplates(wrap, fw) {
     const grid = el("div", "tpl-grid");
     TEMPLATES.forEach((t) => {
@@ -996,11 +997,58 @@
         model.name = repo.repo; model.branch = repo.default_branch || ""; if (repo.root_dir) model.root_dir = repo.root_dir;
         applyFrameworkDefaults();
         paintDetail(repo);
+        offerAnalysis(url);
       } catch (e) { toast(e.message, "error"); }
       finally { unspin(repoBtn); }
     }
     repoBtn.onclick = fetchRepo;
     repoInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchRepo(); } });
+
+    // Whole-repository analysis: every app found, with commands, port, runtime, env and notes.
+    // Opt-in and read-only: the live engine ("Automatic" + auto settings) still decides the commands.
+    const analysisBox = el("div");
+    function offerAnalysis(url) {
+      clear(analysisBox);
+      analysisBox.append(K.btn("Analyse the whole repository", { cls: "sm ghost", icon: "search", onClick: () => analyse(url, model.branch) }));
+      detail.prepend(analysisBox);
+    }
+    async function analyse(url, branch) {
+      clear(analysisBox);
+      analysisBox.append(el("div", "muted small", "<span class='spinner'></span> Analysing the repository…"));
+      try {
+        const a = (await Api.get("/api/git/analyze?url=" + encodeURIComponent(url) + "&branch=" + encodeURIComponent(branch || ""))).analysis;
+        paintAnalysis(a);
+      } catch (e) { clear(analysisBox); analysisBox.append(el("div", "muted small", "Analysis unavailable: " + esc(e.message))); }
+    }
+    function useApp(app) {
+      model.root_dir = app.root || "";
+      paintDetail(model.repo); detail.prepend(analysisBox);
+    }
+    function paintAnalysis(a) {
+      clear(analysisBox);
+      const box = el("div", "card card-pad analysis"); box.style.margin = "12px 0";
+      box.append(el("div", "row", svg("search", "sm") + "<b>Detected in this repository</b>" + (a.monorepo ? "<span class='badge'>Monorepo</span>" : "") +
+        (a.needs_confirmation ? "<span class='badge warn'>Please confirm</span>" : "")));
+      (a.warnings || []).forEach((w) => box.append(el("div", "callout warn", svg("info") + "<div>" + esc(w) + "</div>")));
+      (a.apps || []).forEach((app) => {
+        const row = el("div", "analysis-app");
+        const where = app.root ? "/" + app.root : "repository root";
+        let html = "<div style='flex:1;min-width:0'><b>" + esc(app.label) + "</b> <span class='muted small'>in " + esc(where) + "</span>";
+        if (app.deploy_path) {
+          html += "<div class='muted small mono'>" + esc([app.install, app.build, app.start].filter(Boolean).join("  →  ") || "no commands needed") +
+            (app.port ? " · port " + app.port : "") + (app.runtime ? " · " + esc(app.runtime.name + " " + app.runtime.version) : "") + "</div>";
+        } else html += "<div class='muted small'>" + esc(app.reason) + "</div>";
+        if (app.databases && app.databases.length) html += "<div class='muted small'>Uses: " + esc(app.databases.join(", ")) + "</div>";
+        if (app.env_required && app.env_required.length) html += "<div class='muted small'>Needs env: <code>" + esc(app.env_required.join(", ")) + "</code></div>";
+        (app.notes || []).concat(app.workers || []).forEach((n) => { html += "<div class='muted small'>• " + esc(n) + "</div>"; });
+        html += "</div>";
+        row.innerHTML = html;
+        if (app.deploy_path && app.root) row.append(K.btn(model.root_dir === app.root ? "Selected" : "Use this folder", { cls: "sm", onClick: () => useApp(app) }));
+        box.append(row);
+      });
+      analysisBox.append(box);
+      if (!analysisBox.isConnected) detail.prepend(analysisBox);
+    }
 
     function applyFrameworkDefaults() {
       const f = fw.find((x) => x.id === model.framework) || {};
@@ -1096,7 +1144,7 @@
           const payload = { name: model.name, repo_url: model.repo.url, framework: model.framework, branch: model.branch,
             install_command: model.install_command, build_command: model.build_command, output_dir: model.output_dir,
             start_command: model.start_command, root_dir: model.root_dir, port: model.port || undefined,
-            env: model._collectEnv(), deploy: model.deploy };
+            node_version: model.node_version || undefined, env: model._collectEnv(), deploy: model.deploy };
           const r = await Api.post("/api/projects", payload);
           if (r.deploy_error) toast("Project created, but it could not be deployed: " + r.deploy_error, "error");
           else toast("Project created");
@@ -1335,8 +1383,8 @@
   K.route("projects/:slug/deployments/:id", async (a) => {
     stopPoll();
     K.setNav("deployments");   // a deployment page is part of "Deployments" in the left menu
-    let d, logs, access = {};
-    try { const r = await Api.get("/api/deployments/" + a.id); d = r.deployment; logs = r.logs; access = r.access || {}; }
+    let d, logs, access = {}, diagnosis;
+    try { const r = await Api.get("/api/deployments/" + a.id); d = r.deployment; logs = r.logs; access = r.access || {}; diagnosis = r.diagnosis; }
     catch (e) { if (e.status === 404) return setView(view(emptyState("alert", "Deployment not found", "", K.btn("Back", { cls: "accent", href: "#/projects/" + a.slug + "/deployments" })))); throw e; }
     K.setCrumbs([{ label: "Deployments", href: "#/deployments" }, { label: d.project_name, href: "#/projects/" + a.slug }, { label: "Deploy #" + d.number }]);
 
@@ -1387,7 +1435,7 @@
     const stepsWrap = el("div", "steps");
     function paintSteps() {
       clear(stepsWrap);
-      const curIdx = STAGES.indexOf(d.stage);
+      const curIdx = STAGES.indexOf(d.stage === "unpacking" ? "building" : d.stage);
       STAGES.filter((s) => s !== "queued").forEach((s) => {
         const idx = STAGES.indexOf(s);
         let cls = "step";
@@ -1407,7 +1455,9 @@
     const barLeft = el("span", "row", svg("terminal", "sm") + "<span>Build logs</span>");
     const barGap = el("span"); barGap.style.flex = "1";
     bar.append(barLeft, liveBadge, barGap, filter);
-    const copyBtn = el("button", "btn sm", svg("copy", "sm")); bar.append(copyBtn);
+    const copyBtn = el("button", "btn sm", svg("copy", "sm")); copyBtn.title = "Copy log"; bar.append(copyBtn);
+    const dl = el("a", "btn sm", svg("download", "sm")); dl.title = "Download log (secrets redacted)";
+    dl.href = "/api/deployments/" + d.id + "/logs?download=1"; bar.append(dl);
     const logBody = el("div", "log-body");
     logCard.append(bar, logBody);
     let allLogs = [], lastId = 0;
@@ -1415,7 +1465,7 @@
       entries.forEach((l) => {
         allLogs.push(l); lastId = l.id;
         const line = el("div", "log-line " + (l.level || ""));
-        line.dataset.text = l.line.toLowerCase();
+        line.dataset.text = l.line.toLowerCase(); line.dataset.id = l.id;
         line.innerHTML = "<span class='n'>" + allLogs.length + "</span><span class='t'>" + (l.ts ? l.ts.slice(11, 19) : "") + "</span><span class='m'>" + esc(l.line) + "</span>";
         logBody.append(line);
       });
@@ -1494,7 +1544,23 @@
       old.append(K.btn("Go to deployments", { cls: "sm", href: "#/projects/" + a.slug + "/deployments" }));
       bodyWrap.append(old);
     }
-    bodyWrap.append(hall, summary, commitLine, stepsWrap, logCard);
+    // Rule-based diagnosis of a failed deployment (no AI provider involved).
+    const diagBox = el("div");
+    function paintDiagnosis(items) {
+      clear(diagBox);
+      if (!items || !items.length) return;
+      const c = el("div", "card card-pad diagnosis"); c.style.margin = "0 0 16px";
+      c.append(el("div", "row", svg("alert") + "<b>Why this deployment failed</b><span class='muted small'>— matched against known build and runtime errors</span>"));
+      items.forEach((f) => {
+        const it = el("div", "diag-item");
+        it.innerHTML = "<b>" + esc(f.title) + "</b><div>" + esc(f.suggestion) + "</div>" + (f.evidence ? "<div class='muted small mono ellipsis'>" + esc(f.evidence) + "</div>" : "");
+        if (f.line_id) { it.style.cursor = "pointer"; it.onclick = () => { const n = logBody.querySelector("[data-id='" + f.line_id + "']"); if (n) { n.scrollIntoView({ block: "center" }); n.classList.add("hl"); } }; }
+        c.append(it);
+      });
+      diagBox.append(c);
+    }
+    paintDiagnosis(diagnosis);
+    bodyWrap.append(hall, summary, commitLine, stepsWrap, diagBox, logCard);
     paintActions(); paintSummary(); paintSteps(); paintHall();
     liveBadge.textContent = d.status === "building" || d.status === "queued" ? "● Live" : cap(d.status);
     liveBadge.className = "badge " + (d.status === "ready" ? "live" : d.status === "failed" ? "bad" : d.status === "building" ? "warn" : "");
@@ -1509,7 +1575,10 @@
         liveBadge.textContent = d.status === "building" || d.status === "queued" ? "● Live" : cap(d.status);
         liveBadge.className = "badge " + (d.status === "ready" ? "live" : d.status === "failed" ? "bad" : d.status === "building" ? "warn" : "");
         if (d.status === "building" || d.status === "queued") logPoll = setTimeout(poll, 1000);
-        else { stopPoll(); refreshNotifBadge(); }
+        else {
+          stopPoll(); refreshNotifBadge();
+          if (d.status === "failed") Api.get("/api/deployments/" + d.id + "/diagnosis").then((x) => paintDiagnosis(x.diagnosis)).catch(() => {});
+        }
       } catch (e) { stopPoll(); }
     }
     if (d.status === "building" || d.status === "queued") logPoll = setTimeout(poll, 1000);
@@ -2003,7 +2072,10 @@
     delRow.append(K.btn("Delete project", { cls: "danger", icon: "trash", onClick: () => deleteProject(p) }));
     dbody.append(pauseRow, el("div", "divider"), delRow); danger.append(dbody);
 
-    stack.append(nameCard, descCard.card, build.card, git.card, authorizationCard(p), liveAppCard(p), danger);
+    const cards = [nameCard, descCard.card, build.card, git.card];
+    cards.push(await outgoingHooksCard(p));
+    cards.push(authorizationCard(p), liveAppCard(p), danger);
+    stack.append(...cards);
     body.append(stack);
   }));
 
@@ -2069,6 +2141,56 @@
     bd.append(state, actions);
     return card;
   }
+  // Signed outgoing webhooks: deployment events POSTed to the student's own HTTPS endpoint.
+  async function outgoingHooksCard(p) {
+    const card = el("div", "card setting");
+    const head = el("div", "card-head", "<div><h3>Outgoing webhooks</h3><p>Codeskys POSTs a signed JSON event to your URL when a deployment starts, succeeds, fails or expires.</p></div><div class='actions'></div>");
+    card.append(head);
+    const list = el("div");
+    card.append(list);
+    let data;
+    try { data = await Api.get("/api/projects/" + p.slug + "/webhooks"); } catch (e) { list.append(el("div", "card-pad muted", esc(e.message))); return card; }
+    $(".actions", head).append(K.btn("Add webhook", { cls: "sm", icon: "plus", onClick: add }));
+    if (!data.webhooks.length) list.append(el("div", "card-pad muted small", "No webhooks yet."));
+    data.webhooks.forEach((h) => {
+      const row = el("div", "row"); row.style.cssText = "padding:12px 20px;border-top:1px solid var(--line);gap:10px";
+      row.innerHTML = "<div style='flex:1;min-width:0'><b class='mono ellipsis'>" + esc(h.url) + "</b><div class='muted small'>" + esc(h.events.join(", ")) +
+        " · " + (h.last_status ? "last delivery: " + esc(h.last_status) + " " + timeAgo(h.last_delivery_at) : "never delivered") + (h.is_active ? "" : " · <b>paused</b>") + "</div></div>";
+      row.append(K.btn("Test", { cls: "sm ghost", onClick: async () => { try { await Api.post("/api/projects/" + p.slug + "/webhooks/" + h.id + "/test"); toast("Test event queued"); } catch (e) { toast(e.message, "error"); } } }));
+      row.append(K.btn("History", { cls: "sm ghost", onClick: () => history(h) }));
+      row.append(K.btn(h.is_active ? "Pause" : "Resume", { cls: "sm ghost", onClick: async () => { await Api.patch("/api/projects/" + p.slug + "/webhooks/" + h.id, { is_active: !h.is_active }); K.render(); } }));
+      const del = el("button", "btn sm danger-ghost", svg("trash", "sm"));
+      del.onclick = () => confirmModal({ title: "Delete this webhook?", confirmLabel: "Delete", danger: true, onConfirm: async () => { await Api.del("/api/projects/" + p.slug + "/webhooks/" + h.id); toast("Webhook deleted"); K.render(); } });
+      row.append(del); list.append(row);
+    });
+    card.append(el("div", "card-foot", "<span class='muted small'>Verify <code>X-Codeskys-Signature</code> = <code>sha256=HMAC(secret, timestamp + \".\" + body)</code> using <code>X-Codeskys-Timestamp</code>.</span>"));
+    async function history(h) {
+      const r = await Api.get("/api/projects/" + p.slug + "/webhooks/" + h.id + "/deliveries");
+      const b = el("div");
+      if (!r.deliveries.length) b.append(el("div", "muted", "No deliveries yet."));
+      r.deliveries.forEach((x) => b.append(el("div", "row small", "<span class='badge " + (x.status === "delivered" ? "live" : x.status === "failed" ? "bad" : "warn") + "'>" + esc(x.status) +
+        "</span><b>" + esc(x.event) + "</b><span class='muted'>" + timeAgo(x.created_at) + " · " + x.attempts + " attempt(s)" + (x.response_code ? " · HTTP " + x.response_code : "") + (x.error ? " · " + esc(x.error) : "") + "</span>")));
+      openModal({ title: "Recent deliveries", body: b, foot: [K.btn("Close", { cls: "ghost", onClick: K.closeLayer })] });
+    }
+    function add() {
+      const b = el("div");
+      const uf = el("div", "field"); uf.innerHTML = "<label>Endpoint URL</label>"; const ui = el("input", "input mono"); ui.placeholder = "https://example.com/codeskys-hook"; uf.append(ui);
+      const ef = el("div", "field"); ef.innerHTML = "<label>Events</label>";
+      const boxes = data.events.map((ev) => { const l = el("label", "check"); l.innerHTML = "<input type='checkbox' checked value='" + esc(ev) + "'><div><b>" + esc(ev) + "</b></div>"; ef.append(l); return l.querySelector("input"); });
+      b.append(uf, ef);
+      const save = el("button", "btn accent", "Add webhook");
+      save.onclick = async () => {
+        spin(save, "Saving…");
+        try {
+          const r = await Api.post("/api/projects/" + p.slug + "/webhooks", { url: ui.value.trim(), events: boxes.filter((x) => x.checked).map((x) => x.value) });
+          K.closeLayer(); showSecret("Webhook added", "Copy the signing secret now — Codeskys won’t show it again.", r.secret); K.render();
+        } catch (e) { toast(e.message, "error"); unspin(save); }
+      };
+      openModal({ title: "Add outgoing webhook", body: b, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), save] });
+    }
+    return card;
+  }
+
   function settingCard(title, desc) {
     const card = el("div", "card setting");
     card.append(el("div", "card-head", "<div><h3>" + esc(title) + "</h3>" + (desc ? "<p>" + esc(desc) + "</p>" : "") + "</div>"));
@@ -2440,7 +2562,7 @@
       const list = el("div", "list");
       tokens.forEach((t) => {
         const li = el("div"); li.style.cssText = "display:flex;gap:14px;align-items:center;padding:14px 20px;border-top:1px solid var(--line)";
-        li.innerHTML = svg("key", "sm") + "<div style='flex:1;min-width:0'><b>" + esc(t.name) + "</b><div class='muted small mono'>" + esc(t.prefix) + "••••••••</div></div>" +
+        li.innerHTML = svg("key", "sm") + "<div style='flex:1;min-width:0'><b>" + esc(t.name) + "</b> <span class='badge'>" + esc({ full: "Full access", deploy: "Read + deploy", read: "Read only" }[t.scope] || t.scope || "Full access") + "</span><div class='muted small mono'>" + esc(t.prefix) + "••••••••</div></div>" +
           "<div class='muted small' style='text-align:right'>Created " + timeAgo(t.created_at) + "<br>" + (t.last_used_at ? "Used " + timeAgo(t.last_used_at) : "Never used") + "</div>";
         const del = el("button", "btn sm danger-ghost", svg("trash", "sm"));
         del.onclick = () => confirmModal({ title: "Revoke " + t.name + "?", desc: "Any script using this token will stop working immediately.", confirmLabel: "Revoke", danger: true, onConfirm: async () => { await Api.del("/api/tokens/" + t.id); toast("Token revoked"); K.render(); } });
@@ -2449,7 +2571,8 @@
       tk.append(list);
     }
     const apiHelp = el("div", "card-foot");
-    apiHelp.innerHTML = "<span class='muted small mono'>curl -H \"Authorization: Bearer kova_…\" " + esc(location.origin) + "/api/projects</span>";
+    apiHelp.innerHTML = "<span class='muted small mono'>curl -H \"Authorization: Bearer kova_…\" " + esc(location.origin) + "/api/v1/projects</span>" +
+      "<span class='muted small'> · <a class='link' href='/api/openapi.json' target='_blank'>OpenAPI reference</a> · CLI: <code>python codeskys.py login --url " + esc(location.origin) + "</code></span>";
     tk.append(apiHelp);
 
     // appearance
@@ -2501,11 +2624,13 @@
     const nf = el("div", "field"); nf.innerHTML = "<label>Token name</label>"; const ni = el("input", "input"); ni.placeholder = "GitHub Actions"; nf.append(ni);
     const ef = el("div", "field"); ef.innerHTML = "<label>Expires</label>"; const es = el("select", "select");
     es.innerHTML = "<option value=''>Never</option><option value='30'>30 days</option><option value='90'>90 days</option><option value='365'>1 year</option>"; ef.append(es);
-    b.append(nf, ef);
+    const sf = el("div", "field"); sf.innerHTML = "<label>Access</label><div class='hint'>Give CI only what it needs: a <b>Read + deploy</b> token cannot change settings, variables or delete projects.</div>";
+    const ss = el("select", "select"); ss.innerHTML = "<option value='full'>Full access</option><option value='deploy'>Read + deploy</option><option value='read'>Read only</option>"; sf.append(ss);
+    b.append(nf, ef, sf);
     const save = el("button", "btn accent", "Create token");
     save.onclick = async () => {
       spin(save, "Creating…");
-      try { const r = await Api.post("/api/tokens", { name: ni.value.trim(), expires_days: es.value || null });
+      try { const r = await Api.post("/api/tokens", { name: ni.value.trim(), expires_days: es.value || null, scope: ss.value });
         K.closeLayer(); showSecret("Token created", "Copy it now — Codeskys won’t show it again.", r.token); K.render(); }
       catch (e) { toast(e.message, "error"); unspin(save); }
     };
@@ -2944,11 +3069,11 @@
     const d = await Api.get("/api/admin/overview");
     K.setNav("platform");
     K.setCrumbs([{ label: "Platform" }]);
-    const tab = ["deployments", "queue", "settings", "projects"].includes(params.t) ? params.t : "overview";
+    const tab = ["deployments", "queue", "settings", "projects", "system"].includes(params.t) ? params.t : "overview";
     const head = K.pageHead("Platform", "Everything running on this Codeskys instance.");
     const tabs = el("div", "tabs");
     [["overview", "Overview"], ["deployments", "Deployments"], ["projects", "Projects"],
-     ["queue", "Queue"], ["settings", "Settings"]].forEach(([k, label]) => {
+     ["queue", "Queue"], ["system", "Server & capacity"], ["settings", "Settings"]].forEach(([k, label]) => {
       const a = el("a", k === tab ? "on" : "", label);
       a.href = "#/platform" + (k === "overview" ? "" : "?t=" + k);
       tabs.append(a);
@@ -2959,8 +3084,48 @@
     else if (tab === "deployments") await platformDeployments(body);
     else if (tab === "projects") await platformProjects(body);
     else if (tab === "queue") await platformQueue(body);
+    else if (tab === "system") await platformSystem(body);
     else platformSettings(body, d);
   });
+
+  // Real host numbers from /proc and statvfs, plus capacity estimates with their assumptions.
+  async function platformSystem(body) {
+    const r = await Api.get("/api/admin/system");
+    const h = r.host, m = h.memory || {}, dk = h.disk || {}, c = r.capacity, pl = r.platform;
+    const gb = (b) => b == null ? "—" : (b / 1073741824).toFixed(1) + " GB";
+    const mb = (b) => b == null ? "—" : (b / 1048576).toFixed(1) + " MB";
+    r.alerts.forEach((a) => body.append(el("div", "callout " + (a.level === "error" ? "warn" : "info"), svg("alert") + "<div>" + esc(a.text) + "</div>")));
+    const stats = el("div", "stats");
+    stats.append(stat("bolt", "CPU", h.cpu_percent == null ? "—" : h.cpu_percent + "%", h.cpu_cores + " cores · load " + (h.load[0] == null ? "—" : h.load[0].toFixed(2))),
+      stat("compute", "Memory", gb(m.used_bytes) + " / " + gb(m.total_bytes), gb(m.available_bytes) + " available"),
+      stat("storage", "Disk", gb(dk.used_bytes) + " / " + gb(dk.total_bytes), gb(dk.free_bytes) + " free"),
+      stat("deployments", "Live sites", String(Object.values(pl.live_by_engine).reduce((x, y) => x + y, 0)), pl.building + " building · queue " + pl.queue_depth));
+    body.append(stats);
+    const cap = el("div", "card card-pad"); cap.style.marginTop = "16px";
+    cap.innerHTML = "<h3 style='margin:0 0 10px'>Capacity estimate for this server</h3>" +
+      "<div class='grid-2'>" +
+      kv("Concurrent builds", String(c.concurrent_builds)).outerHTML +
+      kv("Container apps (at full limit)", String(c.active_apps_guaranteed)).outerHTML +
+      kv("Container apps (typical use)", String(c.active_apps_typical)).outerHTML +
+      kv("Static sites (by free disk)", String(c.static_sites_by_disk)).outerHTML + "</div>" +
+      "<ul class='muted small'>" + c.assumptions.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>" +
+      "<div class='muted small'>Storage: database " + mb(pl.storage.database_bytes) + " · static sites " + mb(pl.storage.static_artifacts_bytes) + " · uploads " + mb(pl.storage.uploads_bytes) + " · measured " + timeAgo(r.measured_at) + "</div>";
+    body.append(cap);
+    const hist = await Api.get("/api/admin/system/history?hours=24");
+    const hc = el("div", "card card-pad"); hc.style.marginTop = "16px";
+    hc.append(el("h3", "", "Last 24 hours"));
+    const samples = hist.samples.filter((x) => x.mem_total_bytes);
+    if (samples.length < 2) hc.append(el("div", "muted small", "History appears once the worker has recorded a few samples (one per minute)."));
+    else {
+      const W = 640, H = 120, n = samples.length;
+      const pts = (f) => samples.map((x, i) => (i * W / (n - 1)).toFixed(1) + "," + (H - Math.max(0, Math.min(1, f(x))) * H).toFixed(1)).join(" ");
+      hc.append(el("div", "", "<svg viewBox='0 0 " + W + " " + H + "' preserveAspectRatio='none' style='width:100%;height:140px' role='img' aria-label='Memory and CPU over 24 hours'>" +
+        "<polyline fill='none' stroke='var(--accent)' stroke-width='2' points='" + pts((x) => x.mem_used_bytes / x.mem_total_bytes) + "'/>" +
+        "<polyline fill='none' stroke='var(--warn)' stroke-width='2' points='" + pts((x) => (x.cpu_percent || 0) / 100) + "'/></svg>" +
+        "<div class='muted small'><span style='color:var(--accent)'>■</span> memory used · <span style='color:var(--warn)'>■</span> CPU % · " + n + " samples</div>"));
+    }
+    body.append(hc);
+  }
 
   function platformOverview(body, d) {
     const s = d.stats;

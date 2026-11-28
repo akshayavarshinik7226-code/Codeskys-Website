@@ -13,6 +13,7 @@ import requests
 
 GITHUB_RE = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 GITLAB_RE = re.compile(r"^(?:https?://)?(?:www\.)?gitlab\.com/((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+?)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+BITBUCKET_RE = re.compile(r"^(?:https?://)?(?:www\.)?bitbucket\.org/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 GENERIC_GIT_RE = re.compile(r"^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[\w./-]+$")
 # A folder (or branch) view copied from the browser: github.com/<owner>/<repo>/tree/<ref>[/<dir>].
 # The ref may itself contain slashes, so splitting it is left to resolve_tree().
@@ -80,6 +81,11 @@ def parse_repo(url: str) -> dict:
         namespace, repo = m.group(1), m.group(2)
         return {"provider": "gitlab", "owner": namespace, "repo": repo, "full_name": f"{namespace}/{repo}",
                 "url": f"https://gitlab.com/{namespace}/{repo}"}
+    m = BITBUCKET_RE.match(url)
+    if m:
+        owner, repo = m.group(1), m.group(2)
+        return {"provider": "bitbucket", "owner": owner, "repo": repo, "full_name": f"{owner}/{repo}",
+                "url": f"https://bitbucket.org/{owner}/{repo}"}
     if GENERIC_GIT_RE.match(url):
         name = url.rstrip("/").split("/")[-1].removesuffix(".git")
         return {"provider": "git", "owner": "", "repo": name, "full_name": name, "url": url}
@@ -317,6 +323,8 @@ def inspect_repo(url: str, timeout: float = 8.0, token: str | None = None, provi
             return _inspect_github(info, result, timeout, token)
         if kind == "gitlab":
             return _inspect_gitlab(info, result, timeout, token)
+        if kind == "bitbucket":
+            return _inspect_bitbucket(info, result, timeout, token)
     except requests.RequestException:
         result["reachable"] = False
     return result
@@ -508,6 +516,12 @@ def latest_commit(full_name: str, branch: str, timeout: float = 6.0, token: str 
     if not full_name or "/" not in full_name:
         return None
     try:
+        if provider == "bitbucket":
+            r = _bb(f"/repositories/{full_name}/commits/{quote(branch, safe='')}", timeout, token, {"pagelen": 1})
+            if r.status_code == 200 and (r.json().get("values") or []):
+                c = r.json()["values"][0]
+                return {"sha": c["hash"], "message": (c.get("message") or "").splitlines()[0][:200] if c.get("message") else ""}
+            return None
         if provider == "gitlab":
             r = _gl(f"/projects/{quote(full_name, safe='')}/repository/commits", timeout, token,
                     {"ref_name": branch, "per_page": 1})
@@ -615,3 +629,131 @@ def branch_head(full_name: str, branch: str, timeout: float = 10.0) -> str | Non
     if not branch:
         return None
     return (smart_refs(full_name, timeout) or {}).get(f"refs/heads/{branch}")
+# ---------------------------------------------------------------- Bitbucket (public API 2.0)
+
+def _bb(path: str, timeout: float, token: str | None = None, params=None):
+    headers = {"User-Agent": "Codeskys-Deploy", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    url = path if path.startswith("https://") else "https://api.bitbucket.org/2.0" + path
+    return requests.get(url, timeout=timeout, headers=headers, params=params or {})
+
+
+def _inspect_bitbucket(info, result, timeout, token):
+    r = _bb(f"/repositories/{info['full_name']}", timeout, token)
+    if r.status_code in (403, 404):
+        raise GitError("Repository not found on Bitbucket, or it is private.")
+    if r.status_code != 200:
+        result["reachable"] = False
+        return result
+    meta = r.json()
+    result.update(default_branch=(meta.get("mainbranch") or {}).get("name") or "main",
+                  description=meta.get("description") or "", private=bool(meta.get("is_private")),
+                  language=meta.get("language") or None, reachable=True, external_id=str(meta.get("uuid") or ""))
+    br = _bb(f"/repositories/{info['full_name']}/refs/branches", timeout, token, {"pagelen": 100})
+    if br.status_code == 200:
+        result["branches"] = [b["name"] for b in br.json().get("values", [])] or [result["default_branch"]]
+    commit = latest_commit(info["full_name"], result["default_branch"], timeout, token, "bitbucket")
+    if commit:
+        result["latest_commit"] = {**commit, "author": ""}
+    return result
+
+
+# ---------------------------------------------------------------- whole-tree analysis
+
+MAX_TREE = 20000
+MAX_FETCH = 40
+MAX_FILE_BYTES = 256 * 1024
+
+
+class _Remote:
+    """Lists a repository tree and reads single files for one provider."""
+
+    def __init__(self, info, ref, token, timeout):
+        self.info, self.ref, self.token, self.timeout = info, ref, token, timeout
+        self.truncated = False
+
+    def paths(self) -> list:
+        kind, full = self.info["provider"], self.info["full_name"]
+        if kind == "github":
+            r = _gh(f"/repos/{full}/git/trees/{quote(self.ref, safe='')}?recursive=1", self.timeout, self.token)
+            if r.status_code == 404:
+                raise GitError("Branch or repository not found on GitHub.")
+            r.raise_for_status()
+            data = r.json()
+            self.truncated = bool(data.get("truncated"))
+            return [t["path"] for t in data.get("tree", []) if t.get("type") == "blob"][:MAX_TREE]
+        if kind == "gitlab":
+            pid, out = quote(full, safe=""), []
+            for page in range(1, 21):
+                r = _gl(f"/projects/{pid}/repository/tree", self.timeout, self.token,
+                        {"ref": self.ref, "recursive": "true", "per_page": 100, "page": page})
+                if r.status_code == 404:
+                    raise GitError("Branch or project not found on GitLab.")
+                r.raise_for_status()
+                items = r.json()
+                out += [t["path"] for t in items if t.get("type") == "blob"]
+                if len(items) < 100:
+                    break
+            else:
+                self.truncated = True
+            return out[:MAX_TREE]
+        if kind == "bitbucket":
+            out, url, pages = [], f"/repositories/{full}/src/{quote(self.ref, safe='')}/", 0
+            params = {"max_depth": 4, "pagelen": 100}
+            while url and pages < 30:
+                r = _bb(url, self.timeout, self.token, params)
+                if r.status_code == 404:
+                    raise GitError("Branch or repository not found on Bitbucket.")
+                r.raise_for_status()
+                data = r.json()
+                out += [v["path"] for v in data.get("values", []) if v.get("type") == "commit_file"]
+                url, params, pages = data.get("next"), None, pages + 1
+            self.truncated = bool(url)
+            return out[:MAX_TREE]
+        raise GitError("Only GitHub, GitLab and Bitbucket repositories can be analysed.")
+
+    def read(self, path) -> str | None:
+        kind, full = self.info["provider"], self.info["full_name"]
+        if kind == "github":
+            r = _gh(f"/repos/{full}/contents/{quote(path)}?ref={quote(self.ref, safe='')}", self.timeout, self.token)
+            if r.status_code != 200 or not isinstance(r.json(), dict) or r.json().get("size", 0) > MAX_FILE_BYTES:
+                return None
+            try:
+                return base64.b64decode(r.json().get("content", "")).decode("utf-8", "replace")
+            except ValueError:
+                return None
+        if kind == "gitlab":
+            r = _gl(f"/projects/{quote(full, safe='')}/repository/files/{quote(path, safe='')}/raw",
+                    self.timeout, self.token, {"ref": self.ref})
+        else:
+            r = _bb(f"/repositories/{full}/src/{quote(self.ref, safe='')}/{quote(path)}", self.timeout, self.token)
+        if r.status_code != 200 or len(r.content) > MAX_FILE_BYTES:
+            return None
+        return r.content.decode("utf-8", "replace")
+
+
+def analyze_remote(url: str, branch: str | None = None, token: str | None = None, timeout: float = 8.0) -> dict:
+    """Fetch a repository's file list and manifests, then run :mod:`kova.analyzer` on it."""
+    from . import analyzer
+
+    info = parse_repo(url)
+    if info["provider"] == "git":
+        raise GitError("Only GitHub, GitLab and Bitbucket repositories can be analysed.")
+    ref = branch or inspect_repo(url, timeout=timeout, token=token)["default_branch"]
+    remote = _Remote(info, ref, token, timeout)
+    try:
+        paths = remote.paths()
+    except requests.RequestException as exc:
+        raise GitError("The Git provider could not be reached. Try again in a minute.") from exc
+    files = {p: None for p in paths}
+    for p in analyzer.wanted_files(set(paths))[:MAX_FETCH]:
+        try:
+            files[p] = remote.read(p)
+        except requests.RequestException:
+            files[p] = None
+    result = analyzer.analyze(files)
+    result.update(provider=info["provider"], full_name=info["full_name"], ref=ref, truncated=remote.truncated)
+    if remote.truncated:
+        result["warnings"].append("The repository is very large; only part of its file list was analysed.")
+    return result
