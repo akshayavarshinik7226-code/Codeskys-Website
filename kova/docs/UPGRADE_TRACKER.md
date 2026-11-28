@@ -109,7 +109,22 @@ routes' live equivalents are covered by `test_uploads`/`test_upload_builds`), `t
 | 13 | CDN / image optimisation | NOT IMPLEMENTED | |
 | 14 | SSR frameworks (Next, Nuxt, SvelteKit node, Astro) | IMPLEMENTED AND VERIFIED (pre) | local E2E 19 Nov |
 | 15–16 | Serverless functions, edge runtime | NOT IMPLEMENTED | need isolated function workers |
-| 17 | Managed databases (compose sidecars, `KOVA_MANAGED_DATABASES`, default off) | PARTIALLY IMPLEMENTED (pre) | test_managed_db; shared-instance provisioning, backups: NOT IMPLEMENTED |
+| 17 | Managed databases as compose sidecars (`KOVA_MANAGED_DATABASES`, default off) | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | test_managed_db; staging 19 Nov |
+| 17.1 | Shared-server PostgreSQL provisioning (database + restricted role per resource) | IMPLEMENTED AND VERIFIED (V4) | `kova/dbservice.py`; test_dbservice RealPostgres vs pgvector/pgvector:pg16 |
+| 17.2 | PostgreSQL + pgvector | IMPLEMENTED AND VERIFIED (V4) | RealPostgres.test_pgvector (nearest-neighbour query) |
+| 17.3 | MySQL / MariaDB provisioning | IMPLEMENTED AND VERIFIED (V4) | RealMysql vs mariadb:11.4 (MySQL 8 not run) |
+| 17.4 | Cross-tenant isolation (connect, list, read, escalate, files, programs) | IMPLEMENTED AND VERIFIED (V4) | RealPostgres/RealMysql.test_tenants_are_isolated |
+| 17.5 | Credentials: generated, encrypted, shown once, rotation kills the old password | IMPLEMENTED AND VERIFIED (V4) | DbServiceApi + Real*.rotation |
+| 17.6 | Connection string written to the project's encrypted env var | IMPLEMENTED AND VERIFIED (V4) | test_create_attaches_an_encrypted_env_var… |
+| 17.7 | Storage quota: measure, read-only, suspend at 150 %, admin unsuspend, owner notification | IMPLEMENTED AND VERIFIED (V4) | test_quota…, Real*.quota |
+| 17.8 | Per-plan database count, connection limits | IMPLEMENTED AND VERIFIED (V4) | test_plan_limit…; MAX_USER_CONNECTIONS / CONNECTION LIMIT |
+| 17.9 | Dashboard: Databases card (create, usage, new password, delete with typed name) | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `app.js databasesCard`; `node --check` only — no browser |
+| 17.10 | Project delete drops its databases; refuses when it cannot | IMPLEMENTED AND VERIFIED (V4) | test_project_delete_drops_databases… |
+| 17.11 | Server compose (profiles postgres/mysql, internal network, limits, health) | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `infra/dbservice/`; `docker compose config` valid |
+| 17.12 | Deployed apps reach their database (automatic after one-time host port + firewall rule) | BLOCKED BY INFRASTRUCTURE | mechanism verified locally (own-network container → host gateway → own DB; other tenant refused); VPS needs the published bridge port + one `codeskys-student-fw` ACCEPT rule (owner approval) — `infra/dbservice/README.md` §3 |
+| 17.13 | Encrypted database backups, integrity check, restore, retention (host script) | IMPLEMENTED AND VERIFIED (V4) | `infra/dbservice/backup.py`; tests/test_dbbackup.py (6, real PostgreSQL + MariaDB): restore-verify into scratch db, tamper + wrong key detected, owner keeps access after restore |
+| 17.13a | Scheduled backups (timer) and off-server copy | NOT IMPLEMENTED | needs a systemd timer/cron on the VPS (owner) and an off-site target |
+| 17.14 | Redis / MongoDB as shared managed services | NOT IMPLEMENTED | sidecar path (17) covers them per project |
 | 18–21 | Object storage, volumes, queues, cache | NOT IMPLEMENTED | |
 | 22 | Forms (pre) | PARTIALLY IMPLEMENTED | email, attachments: NOT IMPLEMENTED |
 | 23 | Env vars, encryption, masking, log redaction | IMPLEMENTED AND VERIFIED (pre + V2) | test_logs_diagnosis |

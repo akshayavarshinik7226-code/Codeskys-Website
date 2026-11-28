@@ -1,0 +1,63 @@
+# Shared database servers for kova.dbservice (managed databases).
+#
+# Nothing starts by default: pick the profiles you need, e.g.
+#   docker compose -f docker-compose.yml --env-file dbservice.env --profile postgres up -d
+#   docker compose ... --profile postgres --profile mysql up -d
+#
+# No host ports are published. The Codeskys website joins the "codeskys-dbservice" network to
+# provision (admin URL below); each deployed app reaches a server only after the server is joined to
+# that app's own network (docker network connect <app-network> codeskys-pg), so apps never share a
+# network with each other. See README.md in this folder.
+name: codeskys-dbservice
+
+networks:
+  codeskys-dbservice:
+    name: codeskys-dbservice
+    internal: true
+
+volumes:
+  pg-data:
+  mysql-data:
+
+services:
+  postgres:
+    profiles: ["postgres"]
+    image: pgvector/pgvector:pg16          # PostgreSQL 16 with the pgvector extension available
+    container_name: codeskys-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?set PG_ADMIN_PASSWORD in dbservice.env}
+    command: ["postgres", "-c", "max_connections=${PG_MAX_CONNECTIONS:-200}", "-c", "shared_buffers=${PG_SHARED_BUFFERS:-128MB}",
+              "-c", "password_encryption=scram-sha-256", "-c", "log_connections=on"]
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    networks: [codeskys-dbservice]
+    mem_limit: ${PG_MEMORY:-512m}
+    cpus: ${PG_CPUS:-1.0}
+    pids_limit: 512
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -q"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  mysql:
+    profiles: ["mysql"]
+    image: mariadb:11.4
+    container_name: codeskys-mysql
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MYSQL_ADMIN_PASSWORD:?set MYSQL_ADMIN_PASSWORD in dbservice.env}
+    command: ["--max-connections=${MYSQL_MAX_CONNECTIONS:-200}", "--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-128M}",
+              "--local-infile=0", "--secure-file-priv=/nonexistent"]
+    volumes: ["mysql-data:/var/lib/mysql"]
+    networks: [codeskys-dbservice]
+    mem_limit: ${MYSQL_MEMORY:-512m}
+    cpus: ${MYSQL_CPUS:-1.0}
+    pids_limit: 512
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 6

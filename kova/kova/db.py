@@ -486,6 +486,28 @@ MIGRATIONS = [
         queue_depth INTEGER
     );
     """,
+    # 15: managed databases on shared instances (kova.dbservice). Additive only.
+    """
+    CREATE TABLE managed_databases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine TEXT NOT NULL CHECK (engine IN ('postgresql','pgvector','mysql')),
+        db_name TEXT NOT NULL UNIQUE,
+        username TEXT NOT NULL UNIQUE,
+        password_cipher TEXT NOT NULL,
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','read_only','suspended','deleted')),
+        quota_mb INTEGER NOT NULL,
+        size_bytes INTEGER,
+        size_checked_at TEXT,
+        env_key TEXT NOT NULL DEFAULT 'DATABASE_URL',
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_managed_databases_project ON managed_databases(project_id, status);
+    """,
 ]
 
 

@@ -3,3 +3,6 @@ requests>=2.31
 PyJWT>=2.7
 cryptography>=42.0
 PyYAML>=6.0
+# Managed databases (kova.dbservice); only used when KOVA_DBSERVICE_*_ADMIN_URL is set
+psycopg[binary]>=3.2
+PyMySQL>=1.1

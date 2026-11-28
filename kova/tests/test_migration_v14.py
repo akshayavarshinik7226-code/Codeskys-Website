@@ -48,9 +48,9 @@ class MigrationV14(unittest.TestCase):
 
     def test_live_data_survives_and_defaults_are_backward_compatible(self):
         self._live_database()
-        self.assertEqual(len(dbmod.MIGRATIONS), 14)
-        self.assertEqual(dbmod.migrate(self.path), 14)
-        self.assertEqual(dbmod.migrate(self.path), 14)     # idempotent
+        self.assertGreaterEqual(len(dbmod.MIGRATIONS), 14)
+        self.assertEqual(dbmod.migrate(self.path), len(dbmod.MIGRATIONS))
+        self.assertEqual(dbmod.migrate(self.path), len(dbmod.MIGRATIONS))     # idempotent
         c = sqlite3.connect(self.path)
         c.row_factory = sqlite3.Row
         git, upload = c.execute("SELECT * FROM projects ORDER BY id").fetchall()

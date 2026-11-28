@@ -740,6 +740,11 @@ def delete_project(slug):
     if pending and not data.get("force"):
         return err("Codeskys could not finish shutting this project down, so it was not deleted. "
                    "Try again shortly, or please contact support.", 503)
+    from .dbservice import remove_project as drop_databases
+    left = drop_databases(db, current_app.config, p["id"])
+    if left:
+        return err("The project's managed database(s) " + ", ".join(left) + " could not be removed, so the project "
+                   "was not deleted. Try again shortly, or please contact support.", 503)
     if p["provider_ref"] and p["provider"] == engine.COOLIFY:
         # Same guard as expiry: only a service Codeskys created for this project is deleted.
         note = engine.teardown_coolify_app(db, current_app.config, p)

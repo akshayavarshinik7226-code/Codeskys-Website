@@ -2074,6 +2074,7 @@
 
     const cards = [nameCard, descCard.card, build.card, git.card];
     cards.push(await outgoingHooksCard(p));
+    cards.push(await databasesCard(p));
     cards.push(authorizationCard(p), liveAppCard(p), danger);
     stack.append(...cards);
     body.append(stack);
@@ -2141,6 +2142,69 @@
     bd.append(state, actions);
     return card;
   }
+  // Managed databases (kova.dbservice): real databases on the platform's shared servers.
+  async function databasesCard(p) {
+    const card = el("div", "card setting");
+    const head = el("div", "card-head", "<div><h3>Databases</h3><p>A managed PostgreSQL, PostgreSQL + pgvector or MySQL database for this project. Its connection URL is added to your environment variables.</p></div><div class='actions'></div>");
+    card.append(head);
+    const list = el("div");
+    card.append(list);
+    let data;
+    try { data = await Api.get("/api/projects/" + p.slug + "/databases"); } catch (e) { list.append(el("div", "card-pad muted", esc(e.message))); return card; }
+    const engines = data.engines || {};
+    const anyAvailable = Object.values(engines).some((e) => e.available);
+    if (anyAvailable) $(".actions", head).append(K.btn("Add database", { cls: "sm", icon: "plus", onClick: add }));
+    else list.append(el("div", "card-pad muted small", "Managed databases are not available on this server yet."));
+    if (anyAvailable && !data.databases.length) list.append(el("div", "card-pad muted small", "No databases yet."));
+    const STATUS = { active: "", read_only: " · <b>read-only (over storage quota)</b>", suspended: " · <b>suspended (far over storage quota)</b>" };
+    data.databases.forEach((d) => {
+      const row = el("div", "row"); row.style.cssText = "padding:12px 20px;border-top:1px solid var(--line);gap:10px";
+      const used = d.size_bytes == null ? "size not measured yet" : fmtBytes(d.size_bytes) + " of " + d.quota_mb + " MB";
+      row.innerHTML = "<div style='flex:1;min-width:0'><b class='mono ellipsis'>" + esc(d.database) + "</b><div class='muted small'>" + esc(d.label) +
+        " · " + esc(used) + " · <code>" + esc(d.env_key) + "</code>" + (STATUS[d.status] || "") + "</div></div>";
+      row.append(K.btn("Usage", { cls: "sm ghost", onClick: async () => { try { await Api.post("/api/projects/" + p.slug + "/databases/" + d.id + "/usage"); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+      row.append(K.btn("New password", { cls: "sm ghost", onClick: () => confirmModal({ title: "Create a new password?", desc: "The old password stops working at once. " + d.env_key + " is updated; redeploy so the app uses it.", confirmLabel: "Create new password", onConfirm: async () => {
+        const r = await Api.post("/api/projects/" + p.slug + "/databases/" + d.id + "/rotate");
+        showSecret("New connection URL", "Copy it now — Codeskys won’t show it again.", r.connection_url);
+      } }) }));
+      const del = el("button", "btn sm danger-ghost", svg("trash", "sm")); del.title = "Delete database";
+      del.onclick = () => {
+        const b = el("div");
+        b.append(el("p", "muted", "All data in <b>" + esc(d.database) + "</b> is deleted and cannot be recovered. Type its name to confirm."));
+        const inp = el("input", "input mono"); inp.placeholder = d.database; b.append(inp);
+        const go1 = el("button", "btn danger", "Delete database");
+        go1.onclick = async () => {
+          spin(go1, "Deleting…");
+          try { await Api.del("/api/projects/" + p.slug + "/databases/" + d.id, { confirm: inp.value.trim() }); K.closeLayer(); toast("Database deleted"); K.render(); }
+          catch (e) { toast(e.message, "error"); unspin(go1); }
+        };
+        openModal({ title: "Delete this database?", body: b, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), go1] });
+      };
+      row.append(del); list.append(row);
+    });
+    function add() {
+      const b = el("div");
+      const ef = el("div", "field"); ef.innerHTML = "<label>Database</label>";
+      const sel = el("select", "input");
+      Object.entries(engines).forEach(([id, e]) => { const o = el("option"); o.value = id; o.textContent = e.label + (e.available ? "" : " — " + e.reason); o.disabled = !e.available; sel.append(o); });
+      const first = Object.entries(engines).find(([, e]) => e.available); if (first) sel.value = first[0];
+      ef.append(sel);
+      const kf = el("div", "field"); kf.innerHTML = "<label>Environment variable</label>";
+      const ki = el("input", "input mono"); ki.value = data.databases.some((d) => d.env_key === "DATABASE_URL") ? "" : "DATABASE_URL"; ki.placeholder = "DATABASE_URL"; kf.append(ki);
+      b.append(ef, kf);
+      const save = el("button", "btn accent", "Create database");
+      save.onclick = async () => {
+        spin(save, "Creating…");
+        try {
+          const r = await Api.post("/api/projects/" + p.slug + "/databases", { engine: sel.value, env_key: ki.value.trim() || "DATABASE_URL" });
+          K.closeLayer(); showSecret("Database created", "Copy the connection URL now — Codeskys won’t show it again. It is saved in " + esc(r.database.env_key) + "; redeploy so your app uses it.", r.connection_url); K.render();
+        } catch (e) { toast(e.message, "error"); unspin(save); }
+      };
+      openModal({ title: "Add a managed database", body: b, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), save] });
+    }
+    return card;
+  }
+
   // Signed outgoing webhooks: deployment events POSTed to the student's own HTTPS endpoint.
   async function outgoingHooksCard(p) {
     const card = el("div", "card setting");

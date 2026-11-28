@@ -220,6 +220,8 @@ def sweep(conn, app_config):
     prune(conn)
     from .sysmetrics import maybe_sample
     maybe_sample(conn, app_config)
+    from .dbservice import measure_all
+    measure_all(conn, app_config)
 
     from .uploads import sweep_files       # lazy: uploads imports engine
     sweep_files(conn, app_config)

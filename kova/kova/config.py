@@ -183,5 +183,15 @@ def build_config() -> dict:
         # also served at https://<slug>.codeskys.site/ (needs wildcard DNS + proxy route to Codeskys).
         "STATIC_SITES_DOMAIN": os.environ.get("KOVA_STATIC_SITES_DOMAIN", "").strip().lower().strip("."),
         # Outgoing webhooks: refuse private/loopback targets (SSRF). Only tests turn this off.
+        # Managed databases on shared servers (kova.dbservice). Empty admin URL = engine unavailable.
+        # The admin URL is the server's superuser connection and is never shown to anyone; *_HOST is the
+        # host:port the apps reach it on (a private network name), defaulting to the admin URL's host.
+        "DBSERVICE_POSTGRES_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_POSTGRES_ADMIN_URL", "").strip(),
+        "DBSERVICE_POSTGRES_HOST": os.environ.get("KOVA_DBSERVICE_POSTGRES_HOST", "").strip(),
+        "DBSERVICE_PGVECTOR": os.environ.get("KOVA_DBSERVICE_PGVECTOR", "0") == "1",
+        "DBSERVICE_MYSQL_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_MYSQL_ADMIN_URL", "").strip(),
+        "DBSERVICE_MYSQL_HOST": os.environ.get("KOVA_DBSERVICE_MYSQL_HOST", "").strip(),
+        "DBSERVICE_QUOTA_MB": int(os.environ.get("KOVA_DBSERVICE_QUOTA_MB", "256")),
+        "DBSERVICE_CONNECTION_LIMIT": int(os.environ.get("KOVA_DBSERVICE_CONNECTION_LIMIT", "10")),
         "WEBHOOK_ALLOW_PRIVATE": os.environ.get("KOVA_WEBHOOK_ALLOW_PRIVATE", "0") == "1",
     }
