@@ -621,6 +621,47 @@ def _not_live(project, status=404):
     return resp
 
 
+RULE_FILES = ("_redirects", "_headers")
+_RULES_CACHE: dict = {}
+
+
+def site_rules(root: Path) -> dict:
+    """The site's own Netlify-style ``_redirects`` / ``_headers`` (parsed by kova.statichost), cached
+    per file version. A site without them gets no rules, so it behaves exactly as before."""
+    from .statichost import parse_headers, parse_redirects
+    out = {"redirects": [], "headers": []}
+    for name, parser, key in (("_redirects", parse_redirects, "redirects"), ("_headers", parse_headers, "headers")):
+        path = root / name
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        cache_key = (str(path), st.st_mtime_ns, st.st_size)
+        if cache_key not in _RULES_CACHE:
+            if len(_RULES_CACHE) > 512:
+                _RULES_CACHE.clear()
+            _RULES_CACHE[cache_key] = parser(path.read_text(encoding="utf-8", errors="replace")[:200_000])
+        out[key] = _RULES_CACHE[cache_key]
+    return out
+
+
+def _site_file(root: Path, rel: str):
+    """``(relative path of the file to send, redirect-to-slash)`` for a request path, or ``(None, False)``."""
+    rel = rel.strip("/")
+    target = (root / rel).resolve() if rel else root
+    if target != root and root not in target.parents:
+        return None, False
+    if target.is_dir():
+        if rel and not request.path.endswith("/"):
+            return None, True
+        target, rel = target / "index.html", (f"{rel}/index.html" if rel else "index.html")
+    elif not target.is_file() and "." not in rel.rsplit("/", 1)[-1] and (root / f"{rel}.html").is_file():
+        target, rel = root / f"{rel}.html", f"{rel}.html"          # pretty URL: /about -> about.html
+    if not target.is_file() or rel in RULE_FILES:
+        return None, False
+    return rel, False
+
+
 def serve_site(slug: str, subpath: str):
     """Serve one file of a project's current live upload, or a 404 once it has expired."""
     g.live_site = True
@@ -637,31 +678,62 @@ def serve_site(slug: str, subpath: str):
     root = safe_site_path(current_app.config, dep["source_dir"])
     if root is None or not root.is_dir():
         return _not_live(project)
-    rel = subpath.strip("/")
-    target = (root / rel).resolve() if rel else root
-    if target != root and root not in target.parents:
-        return _not_live(project)
-    if target.is_dir():
-        if rel and not request.path.endswith("/"):
-            return redirect(request.path + "/", 301)
-        target = target / "index.html"
-        rel = f"{rel}/index.html" if rel else "index.html"
+    from .statichost import HASHED, headers_for, match_rule
+    path = "/" + subpath.strip("/")
+    if "\x00" in path or "\\" in path:
+        return current_app.response_class("Bad request", status=400, mimetype="text/plain")
+    by_host = bool(host_site_slug(current_app.config))
+    rules = site_rules(root)
+    extra = headers_for(rules["headers"], path)
+    rel, add_slash = _site_file(root, subpath)
+    if add_slash:
+        return redirect(request.path + "/", 301)
     status = 200
-    if not target.is_file():
-        custom = root / "404.html"
-        if custom.is_file():
+    rule, dst = match_rule(rules["redirects"], path)
+    if rule and (rule["force"] or rel is None):
+        if rule["status"] in (301, 302, 303, 307, 308):
+            if dst.startswith("/"):
+                # A path inside the site: on the dashboard's origin it stays under /live/<slug>/.
+                location = dst if by_host else f"/live/{slug}{dst}"
+            elif by_host:
+                location = dst                      # its own subdomain may send visitors anywhere
+            else:
+                location = None                     # never an open redirect from the Codeskys origin
+            if location:
+                resp = redirect(location, rule["status"])
+                resp.headers.update(extra)
+                return _site_headers(resp, by_host, extra)
+        elif rule["status"] == 410:
+            return _site_headers(current_app.response_class("Gone", status=410, mimetype="text/plain"), by_host)
+        else:                                       # 200 rewrite / 404 with a page, always inside the site
+            target, _ = _site_file(root, dst.split("?", 1)[0])
+            if target:
+                rel, status = target, rule["status"]
+    if rel is None:
+        if (root / "404.html").is_file():
             rel, status = "404.html", 404
         else:
             return current_app.response_class("404 — page not found", status=404, mimetype="text/plain")
     resp = send_from_directory(root, rel, conditional=True, max_age=0)
     resp.status_code = status if status != 200 else resp.status_code
-    by_host = bool(host_site_slug(current_app.config))
+    resp.headers.update(extra)
+    resp = _site_headers(resp, by_host, extra)
+    if HASHED.search(rel) and not any(k.lower() == "cache-control" for k in extra):
+        # A file whose name carries its content hash never changes: browsers keep it for a year.
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return resp
+
+
+def _site_headers(resp, by_host: bool, extra=None):
+    """The security headers every uploaded-site response carries; set last, so ``_headers`` cannot weaken them.
+    Caching is the site's own choice when its ``_headers`` sets Cache-Control."""
     flags = "allow-scripts allow-forms allow-popups allow-modals allow-downloads"
     # On a path under the dashboard's own origin, the page must not be able to act as the
     # signed-in user, so it runs in an opaque origin. Its own subdomain is already isolated.
     resp.headers["Content-Security-Policy"] = "sandbox " + flags + (" allow-same-origin" if by_host else "")
     resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Cache-Control"] = "no-cache"
+    if not any(k.lower() == "cache-control" for k in (extra or {})):
+        resp.headers["Cache-Control"] = "no-cache"
     resp.headers["X-Frame-Options"] = "SAMEORIGIN"
     resp.headers["Referrer-Policy"] = "no-referrer"
     return resp

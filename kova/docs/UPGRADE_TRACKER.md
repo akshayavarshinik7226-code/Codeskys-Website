@@ -16,8 +16,8 @@ live run is named. No VPS, container, DNS, payment or production data was touche
 * **Next, in order:**
   1. Browser check of the merged dashboard (import → analyse button → deploy → failed-deploy diagnosis card →
      settings → outgoing webhooks → tokens) — required by the owner's UX rule before any release.
-  2. Phase 8: wire `statichost` rules/ETag/gzip/SPA/404 into the **live** upload serving (`uploads.serve_site`),
-     so live ZIP sites gain `_redirects`/`_headers`; then retire the duplicate artifact store.
+  2. ~~Phase 8 rules on live uploads~~ done (`uploads.site_rules`, test_upload_rules). Retire the V2 artifact store
+     (`statichost` publisher) once nothing needs it.
   3. Phase 4: GitLab/Bitbucket builds are allowed by `composegen.is_pinned_context` but have never been run
      on the build server — one staging run per provider before the UI may claim them.
   4. Docker address-pool fix (`default-address-pools`, see memory/GitHub-import incident) — owner approval.
@@ -75,7 +75,7 @@ routes' live equivalents are covered by `test_uploads`/`test_upload_builds`), `t
 | Item from SECURITY_AUDIT_V2 | V3 status |
 |---|---|
 | 1 DNS rebinding in outgoing webhooks | **IMPLEMENTED AND VERIFIED.** `outhooks.checked_target` resolves once and checks every address; `post_pinned` connects to that address with SNI + `assert_hostname` = the real host, CA-verified, no redirects. Tests: real TLS handshake to 127.0.0.1 with a certificate for `hooks.example.test` (accepted), certificate for another name (refused), rebinding DNS mock (public then 127.0.0.1) → one lookup, connection to the public address only. |
-| 2 Open redirect via `_redirects` on `codeskys.com/sites/` | Mitigated by the merge: live uploads are served at `/live/<slug>/` and `<slug>.apps.codeskys.com`; V2 artifacts (the only source of `_redirects`) are not created by any live route. Re-check when Phase 8 wires rules into live serving (must stay on the separate sites domain). |
+| 2 Open redirect via `_redirects` on `codeskys.com/sites/` | **Closed for live sites (V3):** external redirect targets are honoured only on the site's own subdomain, never under `/live/<slug>/` (test `test_no_open_redirect_from_the_codeskys_origin`). Earlier note: live uploads are served at `/live/<slug>/` and `<slug>.apps.codeskys.com`; V2 artifacts (the only source of `_redirects`) are not created by any live route. Re-check when Phase 8 wires rules into live serving (must stay on the separate sites domain). |
 | 3 Path-based sites share the main origin | Live: CSP `sandbox` without `allow-same-origin` (pre-existing). Separate domain is the configured live path. |
 | 4 DDoS, dependency/image scanning, email verification | Email verification exists in live (migration 11, OTP). Scanning: NOT IMPLEMENTED. DDoS: BLOCKED BY INFRASTRUCTURE (needs upstream). |
 | 5 SQLite single-node | Unchanged; documented limitation. |
@@ -100,7 +100,8 @@ routes' live equivalents are covered by `test_uploads`/`test_upload_builds`), `t
 | 10 | History, config snapshots, compare | IMPLEMENTED AND VERIFIED (V2) | test_logs_diagnosis; rollback of history is refused by live rule |
 | 10 | Blue-green, canary, traffic split, approvals | NOT IMPLEMENTED | single VPS |
 | 11 | Preview target per branch | IMPLEMENTED AND VERIFIED (pre) | PR previews, protected previews: NOT IMPLEMENTED |
-| 12 | Static hosting without container (live uploads) | IMPLEMENTED AND VERIFIED (pre) | `_redirects`/`_headers`/ETag/gzip on live: PARTIALLY IMPLEMENTED (engine exists, not wired) |
+| 12 | Static hosting without container (live uploads) | IMPLEMENTED AND VERIFIED (pre) | test_uploads |
+| 12 | Live sites: `_redirects` (301/302/410, splats, `:params`, 200 rewrites/SPA), `_headers`, pretty URLs, immutable hashed assets, ETag/304 | IMPLEMENTED AND VERIFIED (V3, `uploads.serve_site`) | test_upload_rules (8); gzip/Brotli: NOT IMPLEMENTED (left to the proxy) |
 | 13 | CDN / image optimisation | NOT IMPLEMENTED | |
 | 14 | SSR frameworks (Next, Nuxt, SvelteKit node, Astro) | IMPLEMENTED AND VERIFIED (pre) | local E2E 19 Nov |
 | 15–16 | Serverless functions, edge runtime | NOT IMPLEMENTED | need isolated function workers |
@@ -140,3 +141,6 @@ Additive only; no existing page, button or workflow was removed or renamed:
 5. Account → API tokens: a scope badge and scope choice; the help line shows `/api/v1` and the OpenAPI link.
 6. Admin: a "Server & capacity" tab.
 7. Framework icon map gained entries (no visible change unless such a project exists).
+8. Uploaded sites (the student's own pages, not the dashboard): a `_redirects` / `_headers` file is now honoured,
+   `/about` serves `about.html` when it exists, and content-hashed assets are cached for a year. Sites without
+   those files behave as before (test `test_a_site_without_rule_files_behaves_as_before`).
