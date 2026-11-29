@@ -1,0 +1,18 @@
+[Unit]
+Description=Codeskys function runner (one locked-down container per invocation)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'CODESKYS_RUNNER_TOKEN="$(cat /etc/codeskys-functions.token)" exec /usr/bin/python3 /opt/codeskys-functions/runner.py --bind 172.17.0.1 --port 8790'
+Environment=CODESKYS_FN_MAX_PARALLEL=4
+Environment=CODESKYS_FN_CPUS=0.5
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

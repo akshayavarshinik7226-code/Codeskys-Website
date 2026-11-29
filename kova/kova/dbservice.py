@@ -16,7 +16,7 @@ optionally with the pgvector extension, and one MySQL or MariaDB). Each managed 
 
 Nothing is provisioned unless the operator sets the admin URL (``KOVA_DBSERVICE_POSTGRES_ADMIN_URL``,
 ``KOVA_DBSERVICE_MYSQL_ADMIN_URL``); without it the engines are reported as unavailable.
-Backups need ``pg_dump``/``mysqldump`` on the website host and are not part of this module yet.
+Backups run on the host: ``infra/dbservice/backup.py`` (all engines, encrypted, verified by a test restore).
 """
 from __future__ import annotations
 
@@ -39,7 +39,11 @@ ENGINES = {
     "postgresql": {"label": "PostgreSQL 16", "family": "postgres", "scheme": "postgresql", "port": 5432},
     "pgvector": {"label": "PostgreSQL 16 + pgvector", "family": "postgres", "scheme": "postgresql", "port": 5432},
     "mysql": {"label": "MySQL / MariaDB", "family": "mysql", "scheme": "mysql", "port": 3306},
+    "redis": {"label": "Redis 7", "family": "redis", "scheme": "redis", "port": 6379},
+    "mongodb": {"label": "MongoDB 7", "family": "mongo", "scheme": "mongodb", "port": 27017},
 }
+FAMILIES = ("postgres", "mysql", "redis", "mongo")
+DEFAULT_ENV = {"redis": "REDIS_URL", "mongodb": "MONGODB_URI"}
 # How many managed databases one project may have, by the owner's plan (prices are unchanged).
 PLAN_DATABASES = {"hobby": 1, "pro": 5, "team": 20, "premium": 20}
 NAME = re.compile(r"^cs_[a-z0-9_]{4,40}$")
@@ -57,6 +61,10 @@ def settings(cfg) -> dict:
         "postgres_host": cfg.get("DBSERVICE_POSTGRES_HOST", ""),
         "mysql_admin_url": cfg.get("DBSERVICE_MYSQL_ADMIN_URL", ""),
         "mysql_host": cfg.get("DBSERVICE_MYSQL_HOST", ""),
+        "redis_admin_url": cfg.get("DBSERVICE_REDIS_ADMIN_URL", ""),
+        "redis_host": cfg.get("DBSERVICE_REDIS_HOST", ""),
+        "mongo_admin_url": cfg.get("DBSERVICE_MONGO_ADMIN_URL", ""),
+        "mongo_host": cfg.get("DBSERVICE_MONGO_HOST", ""),
         "pgvector": bool(cfg.get("DBSERVICE_PGVECTOR", False)),
         "quota_mb": int(cfg.get("DBSERVICE_QUOTA_MB", 256)),
         "connection_limit": int(cfg.get("DBSERVICE_CONNECTION_LIMIT", 10)),
@@ -67,7 +75,7 @@ def availability(cfg) -> dict:
     s = settings(cfg)
     out = {}
     for engine, spec in ENGINES.items():
-        admin = s["postgres_admin_url"] if spec["family"] == "postgres" else s["mysql_admin_url"]
+        admin = s[spec["family"] + "_admin_url"]
         if not admin:
             out[engine] = {"available": False, "reason": "This server has no managed database service yet."}
         elif engine == "pgvector" and not s["pgvector"]:
@@ -89,8 +97,17 @@ def _public_host(admin_url: str, override: str, default_port: int) -> tuple:
 
 def connection_url(engine: str, row, password: str) -> str:
     spec = ENGINES[engine]
-    return (f"{spec['scheme']}://{quote(row['username'], safe='')}:{quote(password, safe='')}"
-            f"@{row['host']}:{row['port']}/{row['db_name']}")
+    base = f"{spec['scheme']}://{quote(row['username'], safe='')}:{quote(password, safe='')}@{row['host']}:{row['port']}"
+    if engine == "redis":                 # one shared logical database; the ACL limits keys to the prefix
+        return base + "/0"
+    if engine == "mongodb":
+        return f"{base}/{row['db_name']}?authSource={row['db_name']}"
+    return f"{base}/{row['db_name']}"
+
+
+def key_prefix(row) -> str:
+    """Redis: every key (and pub/sub channel) of the database must start with this."""
+    return row["db_name"] + ":"
 
 
 # ---------------------------------------------------------------- server adapters
@@ -156,6 +173,10 @@ class PostgresAdmin:
             c.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(username), sql.Literal(password)))
             self._kick(c, username)
 
+    def healthy(self) -> bool:
+        with self._connect() as c:
+            return c.execute("SELECT 1").fetchone()[0] == 1
+
     def drop(self, db_name, username):
         from psycopg import sql
         with self._connect() as c:
@@ -208,19 +229,178 @@ class MysqlAdmin:
         with self._connect() as c, c.cursor() as cur:
             cur.execute(f"ALTER USER '{username}'@'%%' IDENTIFIED BY %s", (password,))
 
+    def healthy(self) -> bool:
+        with self._connect() as c, c.cursor() as cur:
+            cur.execute("SELECT 1")
+            return cur.fetchone()[0] == 1
+
     def drop(self, db_name, username):
         with self._connect() as c, c.cursor() as cur:
             cur.execute(f"DROP DATABASE IF EXISTS `{db_name}`")
             cur.execute(f"DROP USER IF EXISTS '{username}'@'%'")
 
 
-ADAPTERS = {"postgres": PostgresAdmin, "mysql": MysqlAdmin}
+class RedisAdmin:
+    """A shared Redis 7 with one ACL user per resource, limited to keys and channels under its own prefix.
+
+    Redis has no per-user databases, memory quotas or connection limits, so:
+    * isolation is the ACL: ``~<prefix>:*`` / ``&<prefix>:*`` and no command that reaches across
+      the keyspace (SCAN, KEYS, RANDOMKEY, FLUSH*, SELECT, PUBSUB, FUNCTION, CLIENT LIST, INFO …);
+    * the quota is measured by summing ``MEMORY USAGE`` of the prefix's keys; over quota only reads
+      and deletes are allowed, far over the user is switched off and disconnected;
+    * there is no per-user connection limit (the server's ``maxclients`` is the only cap).
+    ACL changes are saved with ``ACL SAVE`` when the server has an ``aclfile`` (the shipped compose does).
+    """
+
+    DENY = ("-@dangerous", "-@admin", "-scan", "-keys", "-randomkey", "-select", "-swapdb", "-move", "-dbsize",
+            "-flushdb", "-flushall", "-pubsub", "-function", "-fcall", "-fcall_ro", "-script|flush", "-script|kill",
+            "-client", "+client|setname", "+client|getname", "+client|id", "+client|setinfo", "-memory",
+            "+memory|usage", "-object|freq", "-wait", "-waitaof")
+
+    def __init__(self, admin_url: str):
+        self.admin_url = admin_url
+
+    def _connect(self):
+        import redis
+        return redis.Redis.from_url(self.admin_url, socket_timeout=10, socket_connect_timeout=10)
+
+    def _rules(self, prefix, mode):
+        grant = ["+@all"] if mode == "active" else ["+@read", "+@connection", "+del", "+unlink", "+ping"]
+        return [f"~{prefix}:*", f"&{prefix}:*", *grant, *self.DENY]
+
+    def _save(self, r):
+        try:
+            r.execute_command("ACL", "SAVE")
+        except Exception as exc:   # noqa: BLE001 - no aclfile configured (tests); the compose sets one
+            if "aclfile" not in str(exc).lower() and "acl file" not in str(exc).lower():
+                raise
+
+    def provision(self, db_name, username, password, connection_limit, extensions=()):
+        r = self._connect()
+        if r.execute_command("ACL", "GETUSER", username):
+            raise DbServiceError("That Redis user already exists.")
+        r.execute_command("ACL", "SETUSER", username, "reset", "on", ">" + password, *self._rules(db_name, "active"))
+        self._save(r)
+
+    def _keys(self, r, prefix, limit=200000):
+        n = 0
+        for key in r.scan_iter(match=prefix + ":*", count=1000):
+            yield key
+            n += 1
+            if n >= limit:
+                return
+
+    def size_bytes(self, db_name) -> int:
+        r = self._connect()
+        return sum(int(r.memory_usage(k) or 0) for k in self._keys(r, db_name))
+
+    def set_mode(self, db_name, username, mode, connection_limit):
+        r = self._connect()
+        if mode == "suspended":
+            r.execute_command("ACL", "SETUSER", username, "off")
+        else:
+            r.execute_command("ACL", "SETUSER", username, "on", "nocommands", *self._rules(db_name, mode))
+        self._save(r)
+        if mode != "active":
+            r.execute_command("CLIENT", "KILL", "USER", username)
+
+    def rotate(self, username, password):
+        r = self._connect()
+        r.execute_command("ACL", "SETUSER", username, "resetpass", ">" + password)
+        self._save(r)
+        r.execute_command("CLIENT", "KILL", "USER", username)
+
+    def drop(self, db_name, username):
+        r = self._connect()
+        if r.execute_command("ACL", "GETUSER", username):
+            r.execute_command("ACL", "SETUSER", username, "off")
+            r.execute_command("CLIENT", "KILL", "USER", username)
+        batch = []
+        for key in self._keys(r, db_name, limit=10 ** 9):
+            batch.append(key)
+            if len(batch) >= 500:
+                r.unlink(*batch)
+                batch = []
+        if batch:
+            r.unlink(*batch)
+        r.execute_command("ACL", "DELUSER", username)
+        self._save(r)
+
+    def healthy(self) -> bool:
+        return bool(self._connect().ping())
+
+
+class MongoAdmin:
+    """A shared MongoDB (authentication on) with one database and one user per resource.
+
+    The user is defined in its own database with ``readWrite`` + ``dbAdmin`` there only, so it can
+    neither read another database nor see it in ``listDatabases``. MongoDB has no per-user quota or
+    connection limit: the size is measured with ``dbStats``; over quota the user keeps ``read`` +
+    ``dbAdmin`` (it can drop collections to free space); far over, it has no roles and its sessions end.
+    """
+
+    def __init__(self, admin_url: str):
+        self.admin_url = admin_url
+
+    def _connect(self):
+        import pymongo
+        return pymongo.MongoClient(self.admin_url, serverSelectionTimeoutMS=10000, connectTimeoutMS=10000)
+
+    @staticmethod
+    def _roles(db_name, mode):
+        if mode == "suspended":
+            return []
+        return [{"role": "readWrite" if mode == "active" else "read", "db": db_name}, {"role": "dbAdmin", "db": db_name}]
+
+    def _kill(self, c, db_name, username):
+        try:
+            c.admin.command("killAllSessionsByPattern", [{"users": [{"user": username, "db": db_name}]}])
+        except Exception:   # noqa: BLE001 - nothing to kill
+            pass
+
+    def provision(self, db_name, username, password, connection_limit, extensions=()):
+        with self._connect() as c:
+            c[db_name].command("createUser", username, pwd=password, roles=self._roles(db_name, "active"))
+
+    def size_bytes(self, db_name) -> int:
+        with self._connect() as c:
+            s = c[db_name].command("dbStats")
+            return int(s.get("totalSize") or (s.get("storageSize", 0) + s.get("indexSize", 0)))
+
+    def set_mode(self, db_name, username, mode, connection_limit):
+        with self._connect() as c:
+            c[db_name].command("updateUser", username, roles=self._roles(db_name, mode))
+            if mode != "active":
+                self._kill(c, db_name, username)
+
+    def rotate(self, username, password):
+        db_name = "cs_p" + username[len("cs_u"):]          # cs_u<project>_<tag> belongs to cs_p<project>_<tag>
+        with self._connect() as c:
+            c[db_name].command("updateUser", username, pwd=password)
+            self._kill(c, db_name, username)
+
+    def drop(self, db_name, username):
+        with self._connect() as c:
+            try:
+                c[db_name].command("dropUser", username)
+            except Exception as exc:   # noqa: BLE001
+                if "not found" not in str(exc).lower():
+                    raise
+            self._kill(c, db_name, username)
+            c.drop_database(db_name)
+
+    def healthy(self) -> bool:
+        with self._connect() as c:
+            return bool(c.admin.command("ping").get("ok"))
+
+
+ADAPTERS = {"postgres": PostgresAdmin, "mysql": MysqlAdmin, "redis": RedisAdmin, "mongo": MongoAdmin}
 
 
 def adapter(engine: str, cfg):
     s = settings(cfg)
     family = ENGINES[engine]["family"]
-    admin = s["postgres_admin_url"] if family == "postgres" else s["mysql_admin_url"]
+    admin = s[family + "_admin_url"]
     if not admin:
         raise DbServiceError("This server has no managed database service yet.")
     return ADAPTERS[family](admin)
@@ -254,6 +434,16 @@ def _attach_env(db, cfg, project_id, key, url):
                (project_id, key, "", _box(cfg).encrypt(url), now, now))
 
 
+def _attach_prefix(db, project_id, env_key, prefix):
+    """``REDIS_URL`` -> ``REDIS_KEY_PREFIX``: the prefix every key of the app must use (not a secret)."""
+    key = (env_key[:-4] if env_key.endswith("_URL") else env_key) + "_KEY_PREFIX"
+    now = utcnow()
+    db.execute("INSERT INTO env_vars (project_id, key, value, value_cipher, is_secret, targets, created_at, updated_at) "
+               "VALUES (?,?,?,NULL,0,'production,preview',?,?) ON CONFLICT(project_id, key) DO UPDATE SET "
+               "value = excluded.value, value_cipher = NULL, is_secret = 0, updated_at = excluded.updated_at",
+               (project_id, key, prefix, now, now))
+
+
 def _detach_env(db, cfg, project_id, key, url):
     """Remove the variable only if it still holds this database's URL (the owner may have changed it)."""
     row = db.execute("SELECT id, value_cipher FROM env_vars WHERE project_id = ? AND key = ?", (project_id, key)).fetchone()
@@ -267,10 +457,11 @@ def _detach_env(db, cfg, project_id, key, url):
         db.execute("DELETE FROM env_vars WHERE id = ?", (row["id"],))
 
 
-def create(db, cfg, project, user, engine: str, env_key: str = "DATABASE_URL") -> tuple:
+def create(db, cfg, project, user, engine: str, env_key: str = "") -> tuple:
     """Provision a database for ``project``. Returns ``(row, connection_url)``; the URL is shown once."""
     if engine not in ENGINES:
-        raise DbServiceError("Choose PostgreSQL, PostgreSQL + pgvector or MySQL / MariaDB.")
+        raise DbServiceError("Choose PostgreSQL, PostgreSQL + pgvector, MySQL / MariaDB, Redis or MongoDB.")
+    env_key = env_key or DEFAULT_ENV.get(engine, "DATABASE_URL")
     state = availability(cfg)[engine]
     if not state["available"]:
         raise DbServiceError(state["reason"])
@@ -287,8 +478,7 @@ def create(db, cfg, project, user, engine: str, env_key: str = "DATABASE_URL") -
         raise DbServiceError(f"{env_key} already points at a managed database of this project. Pick another name.")
     s = settings(cfg)
     family = ENGINES[engine]["family"]
-    host, port = _public_host(s["postgres_admin_url"] if family == "postgres" else s["mysql_admin_url"],
-                              s["postgres_host"] if family == "postgres" else s["mysql_host"], ENGINES[engine]["port"])
+    host, port = _public_host(s[family + "_admin_url"], s[family + "_host"], ENGINES[engine]["port"])
     db_name, username = _new_names(project["id"])
     assert NAME.fullmatch(db_name) and NAME.fullmatch(username)
     password = _password()
@@ -307,6 +497,8 @@ def create(db, cfg, project, user, engine: str, env_key: str = "DATABASE_URL") -
     row = db.execute("SELECT * FROM managed_databases WHERE id = ?", (cur.lastrowid,)).fetchone()
     url = connection_url(engine, row, password)
     _attach_env(db, cfg, project["id"], env_key, url)
+    if engine == "redis":
+        _attach_prefix(db, project["id"], env_key, key_prefix(row))
     db.commit()
     audit("database.created", actor_id=user["id"], target=db_name, project_id=project["id"], detail=engine)
     return row, url
@@ -338,6 +530,10 @@ def remove(db, cfg, row, actor_id=None):
     except Exception as exc:   # noqa: BLE001
         raise _server_error(exc) from None
     _detach_env(db, cfg, row["project_id"], row["env_key"], url)
+    if row["engine"] == "redis":
+        k = row["env_key"]
+        db.execute("DELETE FROM env_vars WHERE project_id = ? AND key = ? AND value = ?",
+                   (row["project_id"], (k[:-4] if k.endswith("_URL") else k) + "_KEY_PREFIX", key_prefix(row)))
     db.execute("UPDATE managed_databases SET status = 'deleted', password_cipher = '', updated_at = ? WHERE id = ?",
                (utcnow(), row["id"]))
     db.commit()
@@ -377,6 +573,10 @@ def measure(db, cfg, row) -> dict:
                         f"{'read-only' if want == 'read_only' else 'suspended'}.", "#/projects")
     db.execute("UPDATE managed_databases SET size_bytes = ?, size_checked_at = ?, status = ?, updated_at = ? WHERE id = ?",
                (size, utcnow(), status, utcnow(), row["id"]))
+    db.execute("INSERT INTO managed_database_usage (database_id, ts, size_bytes) VALUES (?,?,?)", (row["id"], utcnow(), size))
+    db.execute("DELETE FROM managed_database_usage WHERE database_id = ? AND ts < ?",
+               (row["id"], datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - 90 * 86400, timezone.utc)
+                .isoformat(timespec="seconds")))
     db.commit()
     return dict(db.execute("SELECT * FROM managed_databases WHERE id = ?", (row["id"],)).fetchone())
 
@@ -387,7 +587,7 @@ def _owner(db, row):
 
 def measure_all(conn, cfg, limit: int = 200) -> int:
     """Sweep hook: measure the databases checked least recently (at most every 10 minutes each)."""
-    if not (cfg.get("DBSERVICE_POSTGRES_ADMIN_URL") or cfg.get("DBSERVICE_MYSQL_ADMIN_URL")):
+    if not any(cfg.get(f"DBSERVICE_{f.upper()}_ADMIN_URL") for f in FAMILIES):
         return 0
     cutoff = datetime.now(timezone.utc).timestamp() - 600
     n = 0
@@ -414,7 +614,22 @@ def _public(row) -> dict:
     return {"id": row["id"], "engine": row["engine"], "label": ENGINES[row["engine"]]["label"],
             "database": row["db_name"], "username": row["username"], "host": row["host"], "port": row["port"],
             "status": row["status"], "quota_mb": row["quota_mb"], "size_bytes": row["size_bytes"],
-            "size_checked_at": row["size_checked_at"], "env_key": row["env_key"], "created_at": row["created_at"]}
+            "size_checked_at": row["size_checked_at"], "env_key": row["env_key"], "created_at": row["created_at"],
+            "key_prefix": key_prefix(row) if row["engine"] == "redis" else None}
+
+
+def server_health(cfg) -> dict:
+    """Per configured engine family: does the shared server answer? Used by the status page and admins."""
+    out = {}
+    for family in FAMILIES:
+        url = settings(cfg)[family + "_admin_url"]
+        if not url:
+            continue
+        try:
+            out[family] = bool(ADAPTERS[family](url).healthy())
+        except Exception:   # noqa: BLE001
+            out[family] = False
+    return out
 
 
 def _project(slug):
@@ -424,7 +639,7 @@ def _project(slug):
 
 def _row(project, db_id):
     return get_db().execute("SELECT * FROM managed_databases WHERE id = ? AND project_id = ? AND status != 'deleted'",
-                            (db_id, project["id"])).fetchone()
+                            (db_id, project["id"])).fetchone() if project else None
 
 
 def _say(exc):
@@ -461,7 +676,7 @@ def create_database(slug):
     body = request.get_json(silent=True) or {}
     try:
         row, url = create(db, current_app.config, p, user, str(body.get("engine") or ""),
-                          str(body.get("env_key") or "DATABASE_URL").strip())
+                          str(body.get("env_key") or "").strip())
     except DbServiceError as exc:
         return err(_say(exc), 422)
     return jsonify(database=_public(row), connection_url=url), 201
@@ -509,6 +724,25 @@ def delete_database(slug, db_id):
     except DbServiceError as exc:
         return err(_say(exc), 502)
     return jsonify(ok=True)
+
+
+@bp.get("/projects/<slug>/databases/<int:db_id>/history")
+@login_required
+def usage_history(slug, db_id):
+    row = _row(_project(slug), db_id)
+    if row is None:
+        return err("Database not found.", 404)
+    rows = get_db().execute("SELECT ts, size_bytes FROM managed_database_usage WHERE database_id = ? ORDER BY ts DESC "
+                            "LIMIT 500", (row["id"],)).fetchall()
+    return jsonify(history=[{"ts": r["ts"], "size_bytes": r["size_bytes"]} for r in reversed(rows)])
+
+
+@bp.get("/admin/databases/health")
+@login_required
+def admin_health():
+    if current_user()["role"] != "admin":
+        return err("Administrators only.", 403)
+    return jsonify(servers=server_health(current_app.config))
 
 
 @bp.post("/admin/databases/<int:db_id>/unsuspend")

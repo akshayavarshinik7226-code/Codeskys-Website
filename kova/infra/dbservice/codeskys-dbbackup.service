@@ -1,0 +1,11 @@
+[Unit]
+Description=Codeskys managed-database backups (encrypted, each verified by a test restore)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/codeskys/dbbackup.env
+ExecStart=/usr/bin/python3 /opt/codeskys-dbservice/backup.py scheduled --keep 7
+Nice=10
+IOSchedulingClass=idle

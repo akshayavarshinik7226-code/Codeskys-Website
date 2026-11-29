@@ -191,6 +191,10 @@ def build_config() -> dict:
         "DBSERVICE_PGVECTOR": os.environ.get("KOVA_DBSERVICE_PGVECTOR", "0") == "1",
         "DBSERVICE_MYSQL_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_MYSQL_ADMIN_URL", "").strip(),
         "DBSERVICE_MYSQL_HOST": os.environ.get("KOVA_DBSERVICE_MYSQL_HOST", "").strip(),
+        "DBSERVICE_REDIS_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_REDIS_ADMIN_URL", "").strip(),
+        "DBSERVICE_REDIS_HOST": os.environ.get("KOVA_DBSERVICE_REDIS_HOST", "").strip(),
+        "DBSERVICE_MONGO_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_MONGO_ADMIN_URL", "").strip(),
+        "DBSERVICE_MONGO_HOST": os.environ.get("KOVA_DBSERVICE_MONGO_HOST", "").strip(),
         "DBSERVICE_QUOTA_MB": int(os.environ.get("KOVA_DBSERVICE_QUOTA_MB", "256")),
         "DBSERVICE_CONNECTION_LIMIT": int(os.environ.get("KOVA_DBSERVICE_CONNECTION_LIMIT", "10")),
         # Managed object storage on a Garage server (kova.objectstore). Empty = unavailable.
@@ -202,5 +206,9 @@ def build_config() -> dict:
         "STORAGE_REGION": os.environ.get("KOVA_STORAGE_REGION", "garage").strip(),
         "STORAGE_QUOTA_MB": int(os.environ.get("KOVA_STORAGE_QUOTA_MB", "1024")),
         "STORAGE_MAX_OBJECTS": int(os.environ.get("KOVA_STORAGE_MAX_OBJECTS", "100000")),
+        # Serverless functions (kova.functions): the host runner (infra/functions/runner.py). Empty = unavailable.
+        "FUNCTIONS_RUNNER_URL": os.environ.get("KOVA_FUNCTIONS_RUNNER_URL", "").strip(),
+        "FUNCTIONS_RUNNER_TOKEN": os.environ.get("KOVA_FUNCTIONS_RUNNER_TOKEN", "").strip(),
+        "FUNCTIONS_LOG_DAYS": int(os.environ.get("KOVA_FUNCTIONS_LOG_DAYS", "14")),
         "WEBHOOK_ALLOW_PRIVATE": os.environ.get("KOVA_WEBHOOK_ALLOW_PRIVATE", "0") == "1",
     }

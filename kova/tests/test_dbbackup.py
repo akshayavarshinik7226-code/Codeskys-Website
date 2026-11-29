@@ -140,3 +140,106 @@ class MysqlBackups(_Backups, unittest.TestCase):
         with self._c() as c, c.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM notes")
             return cur.fetchone()[0]
+
+
+RD, RDC = os.environ.get("KOVA_TEST_REDIS_ADMIN", ""), os.environ.get("KOVA_TEST_REDIS_CONTAINER", "")
+MG, MGC = os.environ.get("KOVA_TEST_MONGO_ADMIN", ""), os.environ.get("KOVA_TEST_MONGO_CONTAINER", "")
+
+
+@unittest.skipUnless(MG and MGC, "set KOVA_TEST_MONGO_ADMIN and KOVA_TEST_MONGO_CONTAINER")
+class MongoBackups(_Backups, unittest.TestCase):
+    mod_engine = "mongo"
+
+    def setUp(self):
+        from kova.dbservice import MongoAdmin
+        self.admin = MongoAdmin(MG)
+        super().setUp()
+        self.mod = load_backup_module(self.tmp, {"CODESKYS_MONGO_CONTAINER": MGC})
+
+    def _c(self):
+        import pymongo
+        from urllib.parse import urlsplit
+        a = urlsplit(MG)
+        return pymongo.MongoClient(f"mongodb://{self.user}:{self.pw}@{a.hostname}:{a.port}/{self.db}?authSource={self.db}",
+                                   serverSelectionTimeoutMS=5000)
+
+    def fill(self, rows):
+        with self._c() as c:
+            c[self.db].notes.insert_many([{"body": r} for r in rows])
+
+    def wipe(self):
+        with self._c() as c:
+            c[self.db].notes.delete_many({})
+
+    def count(self):
+        with self._c() as c:
+            return c[self.db].notes.count_documents({})
+
+
+@unittest.skipUnless(RD and RDC, "set KOVA_TEST_REDIS_ADMIN and KOVA_TEST_REDIS_CONTAINER")
+class RedisBackups(_Backups, unittest.TestCase):
+    mod_engine = "redis"
+
+    def setUp(self):
+        from kova.dbservice import RedisAdmin
+        self.admin = RedisAdmin(RD)
+        super().setUp()
+        self.mod = load_backup_module(self.tmp, {"CODESKYS_REDIS_CONTAINER": RDC, "CODESKYS_REDIS_ADMIN_URL": RD})
+
+    def _c(self):
+        import redis
+        from urllib.parse import urlsplit
+        a = urlsplit(RD)
+        return redis.Redis(host=a.hostname, port=a.port, username=self.user, password=self.pw)
+
+    def fill(self, rows):
+        c = self._c()
+        for i, r in enumerate(rows):
+            c.set(f"{self.db}:note:{i}", r)
+        c.expire(f"{self.db}:note:0", 3600)
+
+    def wipe(self):
+        c = self._c()
+        for k in [f"{self.db}:note:{i}" for i in range(3)]:        # the tenant cannot SCAN
+            c.delete(k)
+
+    def count(self):
+        c = self._c()
+        return sum(1 for i in range(3) if c.exists(f"{self.db}:note:{i}"))
+
+    def test_ttl_survives_restore(self):
+        path = self.mod.backup("redis", self.db, keep=1)
+        self.wipe()
+        self.mod.restore(path, self.db)
+        self.assertGreater(self._c().ttl(f"{self.db}:note:0"), 3000)
+        self.assertEqual(self._c().ttl(f"{self.db}:note:1"), -1)
+
+
+@unittest.skipUnless(PG and PGC and RD and RDC, "set the PostgreSQL and Redis test servers")
+class ScheduledRun(unittest.TestCase):
+    def test_backs_up_and_verifies_every_managed_database_and_reports(self):
+        from kova.dbservice import RedisAdmin
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = load_backup_module(tmp, {"CODESKYS_PG_CONTAINER": PGC, "CODESKYS_REDIS_CONTAINER": RDC,
+                                       "CODESKYS_REDIS_ADMIN_URL": RD,
+                                       "CODESKYS_BACKUP_OFFSITE": f'python -c "open(r\'{tmp}/offsite\', \'w\').write(\'1\')"'})
+        tag = secrets.token_hex(3)
+        pg, rd = PostgresAdmin(PG), RedisAdmin(RD)
+        pg.provision(f"cs_p8_{tag}", f"cs_u8_{tag}", "pw" + tag, 5)
+        self.addCleanup(pg.drop, f"cs_p8_{tag}", f"cs_u8_{tag}")
+        rd.provision(f"cs_p8_{tag}", f"cs_u8_{tag}", "pw" + tag, 5)
+        self.addCleanup(rd.drop, f"cs_p8_{tag}", f"cs_u8_{tag}")
+        import redis
+        redis.Redis.from_url(RD).set(f"cs_p8_{tag}:k", "v")
+        status = mod.scheduled(["postgres", "redis"], keep=2)
+        mine = [r for r in status["results"] if r["db"] == f"cs_p8_{tag}"]
+        self.assertEqual(sorted(r["engine"] for r in mine), ["postgres", "redis"])
+        self.assertTrue(all(r["ok"] for r in mine), mine)
+        self.assertEqual(status["offsite"], "ok" if status["ok"] else None)
+        self.assertTrue(json.loads((Path(tmp) / "backups" / "status.json").read_text())["finished_at"])
+        # An engine whose server is unreachable is reported, not fatal.
+        mod.CONTAINERS["mysql"] = "codeskys-no-such-container"
+        status = mod.scheduled(["mysql"], keep=1)
+        self.assertFalse(status["ok"])
+        self.assertIsNone(status["results"][0]["db"])

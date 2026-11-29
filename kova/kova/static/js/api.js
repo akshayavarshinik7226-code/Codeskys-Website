@@ -55,6 +55,7 @@ window.Api = (function () {
     get: (p) => request("GET", p),
     post: (p, b) => request("POST", p, b === undefined ? {} : b),
     patch: (p, b) => request("PATCH", p, b || {}),
+    put: (p, b) => request("PUT", p, b || {}),
     del: (p, b) => request("DELETE", p, b || {}),
     init: () => request("GET", "/api/auth/me"),
     // Multipart upload (ZIP). Same CSRF + error handling as JSON calls.

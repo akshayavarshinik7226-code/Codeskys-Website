@@ -114,6 +114,8 @@ def post_pinned(url: str, address: str, body: bytes, headers: dict, timeout: flo
 
 def emit(conn, project_id: int, event: str, data: dict):
     """Queue one delivery per active webhook subscribed to ``event``. Never raises."""
+    from .functions import on_event        # functions subscribe to the same project events
+    on_event(conn, project_id, event, data)
     try:
         hooks = conn.execute("SELECT id, events FROM outgoing_webhooks WHERE project_id = ? AND is_active = 1",
                              (project_id,)).fetchall()

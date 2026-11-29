@@ -2076,6 +2076,7 @@
     cards.push(await outgoingHooksCard(p));
     cards.push(await databasesCard(p));
     cards.push(await storageCard(p));
+    cards.push(await functionsCard(p));
     cards.push(authorizationCard(p), liveAppCard(p), danger);
     stack.append(...cards);
     body.append(stack);
@@ -2206,10 +2207,178 @@
     return card;
   }
 
+  // Serverless functions (kova.functions): small handlers run on demand in isolated containers.
+  async function functionsCard(p) {
+    const card = el("div", "card setting");
+    const head = el("div", "card-head", "<div><h3>Functions</h3><p>Small Python or Node.js handlers that run on demand in an isolated container — over HTTP, on a schedule, on project events or from a signed webhook.</p></div><div class='actions'></div>");
+    card.append(head);
+    const list = el("div");
+    card.append(list);
+    const base = "/api/projects/" + p.slug + "/functions";
+    let data;
+    try { data = await Api.get(base); } catch (e) { list.append(el("div", "card-pad muted", esc(e.message))); return card; }
+    if (!data.available) { list.append(el("div", "card-pad muted small", esc(data.reason))); return card; }
+    list.append(el("div", "card-pad muted small", esc(data.used_this_month.toLocaleString()) + " of " + esc(data.limits.invocations.toLocaleString()) +
+      " invocations used this month · up to " + data.limits.functions + " function(s) per project, " + data.limits.timeout + " s, " + data.limits.memory + " MB"));
+    $(".actions", head).append(K.btn("Add function", { cls: "sm", icon: "plus", onClick: () => editor(null) }));
+    if (!data.functions.length) list.append(el("div", "card-pad muted small", "No functions yet."));
+    data.functions.forEach((f) => {
+      const row = el("div", "row"); row.style.cssText = "padding:12px 20px;border-top:1px solid var(--line);gap:10px";
+      const triggers = [f.http_enabled ? "HTTP" : "", f.schedule ? "schedule <code>" + esc(f.schedule) + "</code>" : "", f.events.length ? "events" : "", f.webhook_url ? "webhook" : ""].filter(Boolean).join(" · ") || "manual only";
+      const s = f.last_24h;
+      row.innerHTML = "<div style='flex:1;min-width:0'><b class='mono ellipsis'>" + esc(f.name) + "</b>" + (f.status === "paused" ? " <span class='muted small'>(paused)</span>" : "") +
+        "<div class='muted small'>" + esc(data.runtimes[f.runtime] || f.runtime) + " · v" + esc(String(f.version)) + " · " + triggers +
+        " · 24 h: " + s.invocations + " run(s), " + s.failed + " failed" + (s.avg_ms != null ? ", avg " + s.avg_ms + " ms" : "") +
+        (f.dead_letters ? " · <b>" + f.dead_letters + " dead letter(s)</b>" : "") + (f.queued ? " · " + f.queued + " queued" : "") + "</div>" +
+        (f.url ? "<div class='small'><a class='mono' target='_blank' rel='noopener' href='" + esc(f.url) + "'>" + esc(location.origin + f.url) + "</a></div>" : "") + "</div>";
+      row.append(K.btn("Run", { cls: "sm ghost", onClick: () => runIt(f) }));
+      row.append(K.btn("Runs", { cls: "sm ghost", onClick: () => runs(f) }));
+      row.append(K.btn("Edit", { cls: "sm ghost", onClick: () => editor(f) }));
+      const del = el("button", "btn sm danger-ghost", svg("trash", "sm")); del.title = "Delete function";
+      del.onclick = () => {
+        const b = el("div");
+        b.append(el("p", "muted", "The function <b>" + esc(f.name) + "</b>, its versions, secrets and run history are deleted. Type its name to confirm."));
+        const inp = el("input", "input mono"); inp.placeholder = f.name; b.append(inp);
+        const go1 = el("button", "btn danger", "Delete function");
+        go1.onclick = async () => {
+          spin(go1, "Deleting…");
+          try { await Api.del(base + "/" + f.id, { confirm: inp.value.trim() }); K.closeLayer(); toast("Function deleted"); K.render(); }
+          catch (e) { toast(e.message, "error"); unspin(go1); }
+        };
+        openModal({ title: "Delete this function?", body: b, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), go1] });
+      };
+      row.append(del); list.append(row);
+    });
+
+    function field(label, input, hint) {
+      const f = el("div", "field"); f.innerHTML = "<label>" + label + "</label>"; f.append(input);
+      if (hint) f.append(el("div", "muted small", esc(hint)));
+      return f;
+    }
+    function check(label, on) {
+      const c = el("input"); c.type = "checkbox"; c.checked = !!on;
+      const l = el("label", "row small"); l.style.gap = "8px"; l.append(c, document.createTextNode(label));
+      return [c, l];
+    }
+    function showRun(inv) {
+      const b = el("div");
+      b.append(el("p", "muted small", "Status <b>" + esc(inv.status) + "</b>" + (inv.duration_ms != null ? " · " + inv.duration_ms + " ms" : "") + " · attempt " + inv.attempt + " of " + inv.max_attempts + " · " + esc(inv.trigger) + (inv.version ? " · v" + inv.version : "")));
+      if (inv.error) { const pre = el("pre", "mono small"); pre.textContent = inv.error; b.append(pre); }
+      if (inv.result != null) { b.append(el("div", "small", "<b>Result</b>")); const pre = el("pre", "mono small"); pre.textContent = JSON.stringify(inv.result, null, 2); b.append(pre); }
+      b.append(el("div", "small", "<b>Logs</b>")); const lg = el("pre", "mono small"); lg.textContent = inv.logs || "(no output)"; b.append(lg);
+      openModal({ title: "Run #" + inv.id, body: b, wide: true, foot: [K.btn("Close", { cls: "ghost", onClick: K.closeLayer })] });
+    }
+    function runIt(f) {
+      const b = el("div");
+      const ev = el("textarea", "input mono"); ev.rows = 6; ev.value = "{}";
+      const [bg, bgl] = check("Run in the background (retried on failure)", false);
+      b.append(field("Event (JSON)", ev), bgl);
+      const go1 = el("button", "btn accent", "Run");
+      go1.onclick = async () => {
+        let event; try { event = JSON.parse(ev.value || "null"); } catch (e) { toast("The event is not valid JSON.", "error"); return; }
+        spin(go1, "Running…");
+        try {
+          const r = await Api.post(base + "/" + f.id + "/invoke", { event, background: bg.checked });
+          K.closeLayer();
+          if (r.invocation) showRun(r.invocation); else toast("Queued as run #" + r.invocation_id);
+        } catch (e) { toast(e.message, "error"); unspin(go1); }
+      };
+      openModal({ title: "Run " + f.name, body: b, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), go1] });
+    }
+    async function runs(f) {
+      const b = el("div");
+      try {
+        const r = await Api.get(base + "/" + f.id + "/invocations");
+        if (!r.invocations.length) b.append(el("div", "muted", "No runs yet."));
+        r.invocations.forEach((i) => {
+          const line = el("div", "row small"); line.style.cssText = "gap:10px;padding:4px 0";
+          line.innerHTML = "<span class='mono'>#" + i.id + "</span><span style='flex:1;min-width:0' class='ellipsis'><b>" + esc(i.status) + "</b> · " + esc(i.trigger) +
+            (i.duration_ms != null ? " · " + i.duration_ms + " ms" : "") + " · " + esc(timeAgo(i.created_at)) + (i.error ? " · <span class='muted'>" + esc(i.error) + "</span>" : "") + "</span>";
+          line.append(K.btn("Details", { cls: "sm ghost", onClick: async () => { try { showRun((await Api.get(base + "/" + f.id + "/invocations/" + i.id)).invocation); } catch (e) { toast(e.message, "error"); } } }));
+          if (["dead", "error", "timeout", "oom", "cancelled"].includes(i.status)) line.append(K.btn("Replay", { cls: "sm ghost", onClick: async () => {
+            try { const q = await Api.post(base + "/" + f.id + "/invocations/" + i.id + "/replay"); toast("Queued as run #" + q.invocation_id); } catch (e) { toast(e.message, "error"); }
+          } }));
+          b.append(line);
+        });
+      } catch (e) { b.append(el("div", "muted", esc(e.message))); }
+      openModal({ title: "Runs of " + f.name, body: b, wide: true, foot: [K.btn("Close", { cls: "ghost", onClick: K.closeLayer })] });
+    }
+    const STARTER = { "python3.12": "def handler(event, context):\n    return {\"hello\": \"world\"}\n",
+                      node20: "exports.handler = async (event, context) => ({ hello: \"world\" });\n" };
+    async function editor(f) {
+      let detail = null;
+      if (f) { try { detail = await Api.get(base + "/" + f.id); } catch (e) { toast(e.message, "error"); return; } }
+      const b = el("div");
+      const name = el("input", "input mono"); name.placeholder = "send-email"; if (f) { name.value = f.name; name.disabled = true; }
+      const rt = el("select", "input"); Object.entries(data.runtimes).forEach(([id, label]) => { const o = el("option"); o.value = id; o.textContent = label; rt.append(o); });
+      if (f) { rt.value = f.runtime; rt.disabled = true; }
+      const code = el("textarea", "input mono"); code.rows = 12; code.spellcheck = false;
+      code.value = detail ? detail.code : STARTER[rt.value];
+      rt.onchange = () => { if (!f) code.value = STARTER[rt.value]; };
+      const [http, httpl] = check("Public HTTP URL", f && f.http_enabled);
+      const sched = el("input", "input mono"); sched.placeholder = "*/15 * * * *  (empty = no schedule)"; sched.value = f ? f.schedule : "";
+      const evs = el("div", "row small"); evs.style.cssText = "gap:12px;flex-wrap:wrap";
+      const evBoxes = data.events.map((e) => { const [c, l] = check(e, f && f.events.includes(e)); c.value = e; evs.append(l); return c; });
+      const num = (v) => { const i = el("input", "input"); i.type = "number"; i.value = v; i.style.maxWidth = "110px"; return i; };
+      const timeout = num(f ? f.timeout_s : Math.min(10, data.limits.timeout)), memory = num(f ? f.memory_mb : 128), conc = num(f ? f.concurrency : 1), retries = num(f ? f.retries : 2);
+      const limits = el("div", "row"); limits.style.cssText = "gap:12px;flex-wrap:wrap";
+      limits.append(field("Timeout (s)", timeout), field("Memory (MB)", memory), field("Concurrency", conc), field("Retries", retries));
+      b.append(field("Name", name), field("Runtime", rt), field("Code", code, f ? "Saving changed code creates version " + ((f.version || 0) + 1) + "." : "Define handler(event, context) (Python) or exports.handler (Node.js). Functions have no network access."),
+        httpl, field("Schedule (cron, UTC)", sched), field("Run on project events", evs), limits);
+      if (detail) {
+        const vs = el("div", "small");
+        detail.versions.forEach((v) => {
+          const line = el("div", "row"); line.style.gap = "8px";
+          line.innerHTML = "<span class='mono'>v" + v.number + "</span><span class='muted'>" + esc(timeAgo(v.created_at)) + " · " + esc(v.sha256.slice(0, 12)) + "</span>" + (v.active ? " <b>active</b>" : "");
+          if (!v.active) line.append(K.btn("Roll back", { cls: "sm ghost", onClick: async () => { try { await Api.post(base + "/" + f.id + "/rollback", { version: v.number }); K.closeLayer(); toast("Now running v" + v.number); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+          vs.append(line);
+        });
+        b.append(field("Versions", vs));
+        const sec = el("div", "small");
+        detail.secrets.forEach((k) => {
+          const line = el("div", "row"); line.style.gap = "8px"; line.innerHTML = "<code>" + esc(k) + "</code>";
+          line.append(K.btn("Remove", { cls: "sm ghost", onClick: async () => { try { await Api.del(base + "/" + f.id + "/secrets/" + encodeURIComponent(k)); line.remove(); } catch (e) { toast(e.message, "error"); } } }));
+          sec.append(line);
+        });
+        const sk = el("input", "input mono"); sk.placeholder = "API_KEY"; const sv = el("input", "input mono"); sv.placeholder = "value"; sv.type = "password";
+        const addRow = el("div", "row"); addRow.style.gap = "8px"; addRow.append(sk, sv, K.btn("Add", { cls: "sm ghost", onClick: async () => {
+          try { await Api.put(base + "/" + f.id + "/secrets", { key: sk.value.trim(), value: sv.value }); toast("Secret saved"); K.closeLayer(); editor(f); } catch (e) { toast(e.message, "error"); }
+        } }));
+        sec.append(addRow);
+        b.append(field("Secrets (context.env in the handler)", sec));
+        b.append(field("Signed webhook", K.btn(f.webhook_url ? "Replace webhook secret" : "Turn on webhook", { cls: "sm ghost", onClick: async () => {
+          try { const r = await Api.post(base + "/" + f.id + "/webhook");
+            showSecret("Webhook", "POST to " + esc(location.origin + r.webhook_url) + " with the header X-Codeskys-Signature: sha256=(HMAC-SHA256 of the body). Copy the secret now — Codeskys won’t show it again.", r.secret); } catch (e) { toast(e.message, "error"); }
+        } }), f.webhook_url ? "Active at " + location.origin + f.webhook_url : ""));
+      }
+      const save = el("button", "btn accent", f ? "Save" : "Create function");
+      save.onclick = async () => {
+        const settings = { http_enabled: http.checked, schedule: sched.value.trim(), events: evBoxes.filter((c) => c.checked).map((c) => c.value),
+          timeout_s: +timeout.value, memory_mb: +memory.value, concurrency: +conc.value, retries: +retries.value };
+        spin(save, "Saving…");
+        try {
+          if (!f) await Api.post(base, Object.assign({ name: name.value.trim(), runtime: rt.value, code: code.value }, settings));
+          else {
+            await Api.patch(base + "/" + f.id, settings);
+            if (code.value !== detail.code) await Api.post(base + "/" + f.id + "/versions", { code: code.value });
+          }
+          K.closeLayer(); toast(f ? "Function saved" : "Function created"); K.render();
+        } catch (e) { toast(e.message, "error"); unspin(save); }
+      };
+      const foot = [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer })];
+      if (f) foot.push(K.btn(f.status === "paused" ? "Resume" : "Pause", { cls: "ghost", onClick: async () => {
+        try { await Api.patch(base + "/" + f.id, { status: f.status === "paused" ? "active" : "paused" }); K.closeLayer(); K.render(); } catch (e) { toast(e.message, "error"); }
+      } }));
+      foot.push(save);
+      openModal({ title: f ? "Function " + f.name : "New function", body: b, wide: true, foot });
+    }
+    return card;
+  }
+
   // Managed databases (kova.dbservice): real databases on the platform's shared servers.
   async function databasesCard(p) {
     const card = el("div", "card setting");
-    const head = el("div", "card-head", "<div><h3>Databases</h3><p>A managed PostgreSQL, PostgreSQL + pgvector or MySQL database for this project. Its connection URL is added to your environment variables.</p></div><div class='actions'></div>");
+    const head = el("div", "card-head", "<div><h3>Databases</h3><p>A managed PostgreSQL, PostgreSQL + pgvector, MySQL, Redis or MongoDB database for this project. Its connection URL is added to your environment variables.</p></div><div class='actions'></div>");
     card.append(head);
     const list = el("div");
     card.append(list);
@@ -2225,7 +2394,7 @@
       const row = el("div", "row"); row.style.cssText = "padding:12px 20px;border-top:1px solid var(--line);gap:10px";
       const used = d.size_bytes == null ? "size not measured yet" : fmtBytes(d.size_bytes) + " of " + d.quota_mb + " MB";
       row.innerHTML = "<div style='flex:1;min-width:0'><b class='mono ellipsis'>" + esc(d.database) + "</b><div class='muted small'>" + esc(d.label) +
-        " · " + esc(used) + " · <code>" + esc(d.env_key) + "</code>" + (STATUS[d.status] || "") + "</div></div>";
+        " · " + esc(used) + " · <code>" + esc(d.env_key) + "</code>" + (d.key_prefix ? " · key prefix <code>" + esc(d.key_prefix) + "</code>" : "") + (STATUS[d.status] || "") + "</div></div>";
       row.append(K.btn("Usage", { cls: "sm ghost", onClick: async () => { try { await Api.post("/api/projects/" + p.slug + "/databases/" + d.id + "/usage"); K.render(); } catch (e) { toast(e.message, "error"); } } }));
       row.append(K.btn("New password", { cls: "sm ghost", onClick: () => confirmModal({ title: "Create a new password?", desc: "The old password stops working at once. " + d.env_key + " is updated; redeploy so the app uses it.", confirmLabel: "Create new password", onConfirm: async () => {
         const r = await Api.post("/api/projects/" + p.slug + "/databases/" + d.id + "/rotate");
@@ -2254,7 +2423,10 @@
       const first = Object.entries(engines).find(([, e]) => e.available); if (first) sel.value = first[0];
       ef.append(sel);
       const kf = el("div", "field"); kf.innerHTML = "<label>Environment variable</label>";
-      const ki = el("input", "input mono"); ki.value = data.databases.some((d) => d.env_key === "DATABASE_URL") ? "" : "DATABASE_URL"; ki.placeholder = "DATABASE_URL"; kf.append(ki);
+      const ki = el("input", "input mono"); kf.append(ki);
+      const DEFAULT_ENV = { redis: "REDIS_URL", mongodb: "MONGODB_URI" };
+      const suggest = () => { const k = DEFAULT_ENV[sel.value] || "DATABASE_URL"; ki.placeholder = k; ki.value = data.databases.some((d) => d.env_key === k) ? "" : k; };
+      sel.onchange = suggest; suggest();
       b.append(ef, kf);
       const save = el("button", "btn accent", "Create database");
       save.onclick = async () => {

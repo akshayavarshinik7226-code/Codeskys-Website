@@ -1,7 +1,9 @@
 # Managed databases — operator setup
 
 `kova.dbservice` creates one database plus one restricted login per managed database on a shared
-PostgreSQL (optionally with pgvector) or MySQL/MariaDB server. This folder runs those servers.
+PostgreSQL (optionally with pgvector), MySQL 8.4 / MariaDB 11.4, Redis 7 or MongoDB 7 server. This folder
+runs those servers. Profiles: `postgres`, `mysql` (MariaDB) or `mysql8`, `redis`, `mongo` — nothing starts
+unless named.
 
 ## 1. Start the servers (optional profiles)
 
@@ -24,6 +26,10 @@ KOVA_DBSERVICE_POSTGRES_HOST=codeskys-pg:5432
 KOVA_DBSERVICE_PGVECTOR=1
 KOVA_DBSERVICE_MYSQL_ADMIN_URL=mysql://root:<MYSQL_ADMIN_PASSWORD>@codeskys-mysql:3306
 KOVA_DBSERVICE_MYSQL_HOST=codeskys-mysql:3306
+KOVA_DBSERVICE_REDIS_ADMIN_URL=redis://default:<REDIS_ADMIN_PASSWORD>@codeskys-redis:6379/0
+KOVA_DBSERVICE_REDIS_HOST=codeskys-redis:6379
+KOVA_DBSERVICE_MONGO_ADMIN_URL=mongodb://root:<MONGO_ADMIN_PASSWORD>@codeskys-mongo:27017/?authSource=admin
+KOVA_DBSERVICE_MONGO_HOST=codeskys-mongo:27017
 KOVA_DBSERVICE_QUOTA_MB=256
 KOVA_DBSERVICE_CONNECTION_LIMIT=10
 ```
@@ -58,4 +64,41 @@ database and by `postgres` ("User does not have CONNECT privilege").
 * Over quota: read-only (MySQL keeps SELECT/DELETE/DROP so space can be freed); at 150 %: no logins
   until an administrator uses `POST /api/admin/databases/<id>/unsuspend`.
 
-Backups are not part of this module yet (they need `pg_dump`/`mysqldump` on the website host).
+### Redis and MongoDB specifics (tested, `tests/test_dbservice_kv.py`, Redis 7.4 and MongoDB 7)
+
+* **Redis** is one shared server with an ACL user per resource. The app must prefix every key and
+  channel with `REDIS_KEY_PREFIX` (`cs_p<project>_<tag>:`; set automatically next to `REDIS_URL`; ioredis
+  `keyPrefix`, BullMQ `prefix`, redis-py key names). Refused for a tenant: other prefixes and unprefixed keys,
+  `KEYS`/`SCAN`/`RANDOMKEY`/`DBSIZE`, `FLUSH*`, `SELECT`, `CONFIG`, `INFO`, `CLIENT LIST`, `ACL`, `PUBSUB`,
+  `FUNCTION`, `DEBUG`, `MONITOR`, Lua touching keys outside the prefix. Redis has no per-user memory quota
+  or connection limit: usage is the sum of `MEMORY USAGE` of the prefix's keys (over quota: reads and
+  deletes only; far over: user switched off); `maxclients` caps the whole server. ACL users are saved to
+  `/data/users.acl` and survive restarts (verified with a restart, 29 Nov 2026).
+* **MongoDB** gets a database and a user defined in it with `readWrite` + `dbAdmin` there only;
+  `listDatabases` shows the tenant only its own. No per-user connection limit exists (`--maxConns` caps
+  the server). Over quota: `read` + `dbAdmin` (collections can be dropped); far over: no roles.
+
+## 4. Backups (host, encrypted, verified by restore)
+
+`backup.py` runs on the host (it uses `docker exec`). All five engines: PostgreSQL (`pg_dump -Fc`),
+MySQL 8 / MariaDB, MongoDB (`mongodump --archive`), Redis (the tenant's prefix, DUMP/RESTORE with TTLs).
+Every file is Fernet-encrypted, recorded with its SHA-256 and source row counts in `manifest.json`, and
+`verify` restores it into a scratch database and compares the counts. Tested against real servers:
+`tests/test_dbbackup.py` (restore after data loss, tampering and wrong key detected, retention).
+
+Daily schedule (VPS — owner approval):
+
+```sh
+install -d /opt/codeskys-dbservice /etc/codeskys/secrets
+install -m 0644 backup.py /opt/codeskys-dbservice/
+python3 backup.py new-key > /etc/codeskys/secrets/dbbackup.key && chmod 600 /etc/codeskys/secrets/dbbackup.key
+install -m 0600 dbbackup.env.example /etc/codeskys/dbbackup.env      # then edit
+install -m 0644 codeskys-dbbackup.service codeskys-dbbackup.timer /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now codeskys-dbbackup.timer
+```
+
+`backup.py scheduled` backs up every `cs_p*` database of each engine, verifies each new file by a test
+restore, writes `status.json` (exit 1 on any failure, so `systemctl --failed` shows it) and then runs
+`CODESKYS_BACKUP_OFFSITE` when everything passed. **Backups on the VPS alone do not survive losing the VPS**:
+the off-server copy needs a remote the owner sets up (BLOCKED BY EXTERNAL CONFIGURATION until then).
+Keep the key file somewhere other than the VPS as well, or the backups cannot be decrypted.

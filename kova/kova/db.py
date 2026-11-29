@@ -529,6 +529,105 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_storage_buckets_project ON storage_buckets(project_id, status);
     """,
+    # 17: serverless functions (kova.functions): immutable versions, encrypted secrets, invocation log. Additive only.
+    """
+    CREATE TABLE functions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        runtime TEXT NOT NULL,
+        active_version_id INTEGER,
+        http_enabled INTEGER NOT NULL DEFAULT 0,
+        schedule TEXT NOT NULL DEFAULT '',
+        last_scheduled TEXT,
+        events TEXT NOT NULL DEFAULT '',
+        hook_id TEXT NOT NULL UNIQUE,
+        hook_secret_cipher TEXT NOT NULL DEFAULT '',
+        timeout_s INTEGER NOT NULL,
+        memory_mb INTEGER NOT NULL,
+        concurrency INTEGER NOT NULL,
+        retries INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused')),
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (project_id, name)
+    );
+    CREATE TABLE function_versions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        code TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (function_id, number)
+    );
+    CREATE TABLE function_secrets (
+        function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        value_cipher TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (function_id, key)
+    );
+    CREATE TABLE function_invocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL,
+        owner_id INTEGER NOT NULL,
+        version INTEGER,
+        trigger TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued','running','retrying','ok','error','timeout','oom','dead','cancelled')),
+        attempt INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 1,
+        requeues INTEGER NOT NULL DEFAULT 0,
+        event_json TEXT NOT NULL DEFAULT 'null',
+        result_json TEXT,
+        logs TEXT NOT NULL DEFAULT '',
+        error TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER,
+        run_after TEXT,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT
+    );
+    CREATE INDEX idx_fn_invocations_fn ON function_invocations(function_id, id);
+    CREATE INDEX idx_fn_invocations_owner ON function_invocations(owner_id, created_at);
+    CREATE INDEX idx_fn_invocations_status ON function_invocations(status, created_at);
+    """,
+    # 18: managed Redis and MongoDB (kova.dbservice). Rebuilds managed_databases only to widen the engine
+    # CHECK; every row and id is copied unchanged.
+    """
+    CREATE TABLE managed_databases_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine TEXT NOT NULL CHECK (engine IN ('postgresql','pgvector','mysql','redis','mongodb')),
+        db_name TEXT NOT NULL UNIQUE,
+        username TEXT NOT NULL UNIQUE,
+        password_cipher TEXT NOT NULL,
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','read_only','suspended','deleted')),
+        quota_mb INTEGER NOT NULL,
+        size_bytes INTEGER,
+        size_checked_at TEXT,
+        env_key TEXT NOT NULL DEFAULT 'DATABASE_URL',
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    INSERT INTO managed_databases_new SELECT * FROM managed_databases;
+    DROP TABLE managed_databases;
+    ALTER TABLE managed_databases_new RENAME TO managed_databases;
+    CREATE INDEX idx_managed_databases_project ON managed_databases(project_id, status);
+    CREATE TABLE managed_database_usage (
+        database_id INTEGER NOT NULL REFERENCES managed_databases(id) ON DELETE CASCADE,
+        ts TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        healthy INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX idx_managed_database_usage ON managed_database_usage(database_id, ts);
+    """,
 ]
 
 

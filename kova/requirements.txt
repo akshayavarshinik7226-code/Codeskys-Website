@@ -6,3 +6,5 @@ PyYAML>=6.0
 # Managed databases (kova.dbservice); only used when KOVA_DBSERVICE_*_ADMIN_URL is set
 psycopg[binary]>=3.2
 PyMySQL>=1.1
+redis>=5.0
+pymongo>=4.6

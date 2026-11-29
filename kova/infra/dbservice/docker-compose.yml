@@ -18,6 +18,9 @@ networks:
 volumes:
   pg-data:
   mysql-data:
+  mysql8-data:
+  redis-data:
+  mongo-data:
 
 services:
   postgres:
@@ -60,4 +63,67 @@ services:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
       timeout: 5s
+      retries: 6
+
+  mysql8:                                  # MySQL 8.4 instead of MariaDB (verified with tests/test_dbservice.py)
+    profiles: ["mysql8"]
+    image: mysql:8.4
+    container_name: codeskys-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ADMIN_PASSWORD:?set MYSQL_ADMIN_PASSWORD in dbservice.env}
+    command: ["--max-connections=${MYSQL_MAX_CONNECTIONS:-200}", "--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-128M}",
+              "--local-infile=0", "--secure-file-priv=/nonexistent"]
+    volumes: ["mysql8-data:/var/lib/mysql"]
+    networks: [codeskys-dbservice]
+    mem_limit: ${MYSQL_MEMORY:-512m}
+    cpus: ${MYSQL_CPUS:-1.0}
+    pids_limit: 512
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  redis:
+    profiles: ["redis"]
+    image: redis:7.4-alpine
+    container_name: codeskys-redis
+    restart: unless-stopped
+    # ACL users live in /data/users.acl (ACL SAVE after every change), so they survive restarts.
+    entrypoint: ["sh", "-c", "touch /data/users.acl && exec redis-server --requirepass \"$$REDIS_ADMIN_PASSWORD\" --aclfile /data/users.acl --appendonly yes --maxmemory ${REDIS_MAXMEMORY:-256mb} --maxmemory-policy noeviction --maxclients ${REDIS_MAX_CLIENTS:-1000} --protected-mode yes"]
+    environment:
+      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?set REDIS_ADMIN_PASSWORD in dbservice.env}
+    volumes: ["redis-data:/data"]
+    networks: [codeskys-dbservice]
+    mem_limit: ${REDIS_MEMORY:-384m}
+    cpus: ${REDIS_CPUS:-0.5}
+    pids_limit: 128
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_ADMIN_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  mongo:
+    profiles: ["mongo"]
+    image: mongo:7.0
+    container_name: codeskys-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ADMIN_PASSWORD:?set MONGO_ADMIN_PASSWORD in dbservice.env}
+    command: ["--auth", "--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-0.25}", "--maxConns", "${MONGO_MAX_CONNECTIONS:-500}"]
+    volumes: ["mongo-data:/data/db"]
+    networks: [codeskys-dbservice]
+    mem_limit: ${MONGO_MEMORY:-768m}
+    cpus: ${MONGO_CPUS:-1.0}
+    pids_limit: 512
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u root -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 15s
+      timeout: 10s
       retries: 6

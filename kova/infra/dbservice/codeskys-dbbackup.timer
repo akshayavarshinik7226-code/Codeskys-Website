@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Codeskys managed-database backups daily
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target
