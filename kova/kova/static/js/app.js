@@ -2075,6 +2075,7 @@
     const cards = [nameCard, descCard.card, build.card, git.card];
     cards.push(await outgoingHooksCard(p));
     cards.push(await databasesCard(p));
+    cards.push(await storageCard(p));
     cards.push(authorizationCard(p), liveAppCard(p), danger);
     stack.append(...cards);
     body.append(stack);
@@ -2142,6 +2143,69 @@
     bd.append(state, actions);
     return card;
   }
+  // Managed S3-compatible object storage (kova.objectstore): a private bucket with its own key.
+  async function storageCard(p) {
+    const card = el("div", "card setting");
+    const head = el("div", "card-head", "<div><h3>Storage</h3><p>A private S3-compatible bucket for this project’s files. Its endpoint and keys are added to your environment variables (S3_*).</p></div><div class='actions'></div>");
+    card.append(head);
+    const list = el("div");
+    card.append(list);
+    let data;
+    try { data = await Api.get("/api/projects/" + p.slug + "/storage"); } catch (e) { list.append(el("div", "card-pad muted", esc(e.message))); return card; }
+    if (!data.available) { list.append(el("div", "card-pad muted small", esc(data.reason))); return card; }
+    $(".actions", head).append(K.btn("Add bucket", { cls: "sm", icon: "plus", onClick: async () => {
+      try {
+        const r = await Api.post("/api/projects/" + p.slug + "/storage");
+        showSecret("Bucket created", "Bucket " + esc(r.bucket.bucket) + ", key " + esc(r.bucket.access_key_id) + ". Copy the secret key now — Codeskys won’t show it again. Redeploy so your app gets the S3_* variables.", r.secret_access_key);
+        K.render();
+      } catch (e) { toast(e.message, "error"); }
+    } }));
+    if (!data.buckets.length) list.append(el("div", "card-pad muted small", "No buckets yet."));
+    data.buckets.forEach((b) => {
+      const row = el("div", "row"); row.style.cssText = "padding:12px 20px;border-top:1px solid var(--line);gap:10px";
+      const used = b.size_bytes == null ? "usage not measured yet" : fmtBytes(b.size_bytes) + " of " + b.quota_mb + " MB · " + b.objects + " file(s)";
+      row.innerHTML = "<div style='flex:1;min-width:0'><b class='mono ellipsis'>" + esc(b.bucket) + "</b><div class='muted small'>" + esc(used) + " · key <code>" + esc(b.access_key_id) + "</code></div></div>";
+      row.append(K.btn("Files", { cls: "sm ghost", onClick: () => files(b) }));
+      row.append(K.btn("Usage", { cls: "sm ghost", onClick: async () => { try { await Api.post("/api/projects/" + p.slug + "/storage/" + b.id + "/usage"); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+      row.append(K.btn("New key", { cls: "sm ghost", onClick: () => confirmModal({ title: "Create a new key?", desc: "The old key stops working at once. The S3_* variables are updated; redeploy so the app uses them.", confirmLabel: "Create new key", onConfirm: async () => {
+        const r = await Api.post("/api/projects/" + p.slug + "/storage/" + b.id + "/rotate");
+        showSecret("New secret key", "Key " + esc(r.access_key_id) + ". Copy the secret now — Codeskys won’t show it again.", r.secret_access_key);
+      } }) }));
+      const del = el("button", "btn sm danger-ghost", svg("trash", "sm")); del.title = "Delete bucket";
+      del.onclick = () => {
+        const bd = el("div");
+        bd.append(el("p", "muted", "The bucket <b>" + esc(b.bucket) + "</b> and every file in it are deleted and cannot be recovered. Type its name to confirm."));
+        const inp = el("input", "input mono"); inp.placeholder = b.bucket; bd.append(inp);
+        const go1 = el("button", "btn danger", "Delete bucket");
+        go1.onclick = async () => {
+          spin(go1, "Deleting…");
+          try { await Api.del("/api/projects/" + p.slug + "/storage/" + b.id, { confirm: inp.value.trim() }); K.closeLayer(); toast("Bucket deleted"); K.render(); }
+          catch (e) { toast(e.message, "error"); unspin(go1); }
+        };
+        openModal({ title: "Delete this bucket?", body: bd, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), go1] });
+      };
+      row.append(del); list.append(row);
+    });
+    async function files(b) {
+      const bd = el("div");
+      try {
+        const r = await Api.get("/api/projects/" + p.slug + "/storage/" + b.id + "/objects");
+        if (!r.objects.length) bd.append(el("div", "muted", "This bucket is empty."));
+        r.objects.forEach((o) => {
+          const line = el("div", "row small"); line.style.gap = "10px";
+          line.innerHTML = "<span class='mono ellipsis' style='flex:1;min-width:0'>" + esc(o.key) + "</span><span class='muted'>" + fmtBytes(o.size) + "</span>";
+          line.append(K.btn("Link", { cls: "sm ghost", onClick: async () => {
+            try { const s = await Api.post("/api/projects/" + p.slug + "/storage/" + b.id + "/sign", { key: o.key, expires: 900 });
+              showSecret("Download link (15 minutes)", "Anyone with this link can download the file until it expires.", s.url); } catch (e) { toast(e.message, "error"); }
+          } }));
+          bd.append(line);
+        });
+      } catch (e) { bd.append(el("div", "muted", esc(e.message))); }
+      openModal({ title: "Files in " + b.bucket, body: bd, foot: [K.btn("Close", { cls: "ghost", onClick: K.closeLayer })] });
+    }
+    return card;
+  }
+
   // Managed databases (kova.dbservice): real databases on the platform's shared servers.
   async function databasesCard(p) {
     const card = el("div", "card setting");

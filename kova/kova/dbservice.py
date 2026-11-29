@@ -274,7 +274,7 @@ def create(db, cfg, project, user, engine: str, env_key: str = "DATABASE_URL") -
     state = availability(cfg)[engine]
     if not state["available"]:
         raise DbServiceError(state["reason"])
-    if not ENV_KEY.match(env_key or ""):
+    if not ENV_KEY.fullmatch(env_key or ""):
         raise DbServiceError("The variable name must be upper case letters, digits and underscores, e.g. DATABASE_URL.")
     owner = db.execute("SELECT plan, role FROM users WHERE id = ?", (project["owner_id"],)).fetchone()
     limit = PLAN_DATABASES.get(owner["plan"], 1) if owner and owner["role"] != "admin" else 100
@@ -290,7 +290,7 @@ def create(db, cfg, project, user, engine: str, env_key: str = "DATABASE_URL") -
     host, port = _public_host(s["postgres_admin_url"] if family == "postgres" else s["mysql_admin_url"],
                               s["postgres_host"] if family == "postgres" else s["mysql_host"], ENGINES[engine]["port"])
     db_name, username = _new_names(project["id"])
-    assert NAME.match(db_name) and NAME.match(username)
+    assert NAME.fullmatch(db_name) and NAME.fullmatch(username)
     password = _password()
     try:
         adapter(engine, cfg).provision(db_name, username, password, s["connection_limit"],

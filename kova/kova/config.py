@@ -193,5 +193,14 @@ def build_config() -> dict:
         "DBSERVICE_MYSQL_HOST": os.environ.get("KOVA_DBSERVICE_MYSQL_HOST", "").strip(),
         "DBSERVICE_QUOTA_MB": int(os.environ.get("KOVA_DBSERVICE_QUOTA_MB", "256")),
         "DBSERVICE_CONNECTION_LIMIT": int(os.environ.get("KOVA_DBSERVICE_CONNECTION_LIMIT", "10")),
+        # Managed object storage on a Garage server (kova.objectstore). Empty = unavailable.
+        # STORAGE_S3_ENDPOINT is what apps use; STORAGE_S3_PUBLIC_ENDPOINT what signed URLs (browsers) use.
+        "STORAGE_ADMIN_URL": os.environ.get("KOVA_STORAGE_ADMIN_URL", "").strip(),
+        "STORAGE_ADMIN_TOKEN": os.environ.get("KOVA_STORAGE_ADMIN_TOKEN", "").strip(),
+        "STORAGE_S3_ENDPOINT": os.environ.get("KOVA_STORAGE_S3_ENDPOINT", "").strip(),
+        "STORAGE_S3_PUBLIC_ENDPOINT": os.environ.get("KOVA_STORAGE_S3_PUBLIC_ENDPOINT", "").strip(),
+        "STORAGE_REGION": os.environ.get("KOVA_STORAGE_REGION", "garage").strip(),
+        "STORAGE_QUOTA_MB": int(os.environ.get("KOVA_STORAGE_QUOTA_MB", "1024")),
+        "STORAGE_MAX_OBJECTS": int(os.environ.get("KOVA_STORAGE_MAX_OBJECTS", "100000")),
         "WEBHOOK_ALLOW_PRIVATE": os.environ.get("KOVA_WEBHOOK_ALLOW_PRIVATE", "0") == "1",
     }

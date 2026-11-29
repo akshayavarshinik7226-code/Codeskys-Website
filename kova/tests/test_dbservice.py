@@ -108,8 +108,9 @@ class DbServiceApi(PlatformCase):
         self.upgrade_student()
         r = self.call("post", "/api/projects/web-app/databases", {"engine": "postgresql"})
         self.assertIn("already points", r.get_json()["error"])
-        self.assertEqual(self.call("post", "/api/projects/web-app/databases",
-                                   {"engine": "postgresql", "env_key": "bad-name"}).status_code, 422)
+        for bad in ("bad-name", "DATABASE_URL\n", "X\nINJECTED=1"):
+            self.assertEqual(self.call("post", "/api/projects/web-app/databases",
+                                       {"engine": "postgresql", "env_key": bad}).status_code, 422, bad)
 
     def test_other_students_cannot_see_or_touch_the_database(self):
         from kova.db import connect

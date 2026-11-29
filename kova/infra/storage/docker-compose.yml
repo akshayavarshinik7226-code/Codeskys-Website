@@ -1,0 +1,32 @@
+# S3-compatible object storage for kova.objectstore: one Garage node (https://garagehq.deuxfleurs.fr).
+#
+#   cp storage.env.example storage.env && edit; python make_config.py > garage.toml   (see README.md)
+#   docker compose --env-file storage.env --profile storage up -d
+#   python init_layout.py          # once: assigns this node's capacity (Garage stores nothing before that)
+#
+# Ports are published on the Docker bridge address only: 3900 (S3) for apps through the student firewall,
+# 3903 (admin) for the website. Never 0.0.0.0. A public S3 endpoint for signed URLs goes through the proxy.
+name: codeskys-storage
+
+volumes:
+  garage-meta:
+  garage-data:
+
+services:
+  garage:
+    profiles: ["storage"]
+    image: dxflrs/garage:v1.0.1
+    container_name: codeskys-garage
+    restart: unless-stopped
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    ports:
+      - "${BRIDGE_IP:-172.17.0.1}:3900:3900"
+      - "${BRIDGE_IP:-172.17.0.1}:3903:3903"
+    mem_limit: ${GARAGE_MEMORY:-256m}
+    cpus: ${GARAGE_CPUS:-0.5}
+    pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]

@@ -508,6 +508,27 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_managed_databases_project ON managed_databases(project_id, status);
     """,
+    # 16: managed S3-compatible object storage (kova.objectstore, Garage). Additive only.
+    """
+    CREATE TABLE storage_buckets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        bucket TEXT NOT NULL UNIQUE,
+        bucket_id TEXT NOT NULL,
+        access_key_id TEXT NOT NULL,
+        secret_cipher TEXT NOT NULL,
+        quota_mb INTEGER NOT NULL,
+        max_objects INTEGER NOT NULL,
+        size_bytes INTEGER,
+        objects INTEGER,
+        size_checked_at TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','deleted')),
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_storage_buckets_project ON storage_buckets(project_id, status);
+    """,
 ]
 
 

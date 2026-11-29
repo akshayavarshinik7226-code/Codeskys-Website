@@ -62,7 +62,7 @@ def _exec(engine, *cmd, data=None) -> bytes:
 
 
 def _check(name):
-    if not NAME.match(name or ""):
+    if not NAME.fullmatch(name or ""):
         raise SystemExit(f"refusing database name {name!r} (only Codeskys-managed cs_* names)")
 
 
@@ -71,7 +71,7 @@ def databases(engine) -> list:
         out = _exec(engine, "psql", "-U", "postgres", "-tAc", "SELECT datname FROM pg_database WHERE datname LIKE 'cs\\_p%'")
     else:
         out = _exec(engine, MYSQL_CLIENT, "-uroot", "-N", "-e", "'SHOW DATABASES LIKE \"cs\\_p%\"'")
-    return [n for n in out.decode().split() if NAME.match(n)]
+    return [n for n in out.decode().split() if NAME.fullmatch(n)]
 
 
 def row_counts(engine, db) -> dict:

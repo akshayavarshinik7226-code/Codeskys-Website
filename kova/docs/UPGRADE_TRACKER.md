@@ -125,7 +125,19 @@ routes' live equivalents are covered by `test_uploads`/`test_upload_builds`), `t
 | 17.13 | Encrypted database backups, integrity check, restore, retention (host script) | IMPLEMENTED AND VERIFIED (V4) | `infra/dbservice/backup.py`; tests/test_dbbackup.py (6, real PostgreSQL + MariaDB): restore-verify into scratch db, tamper + wrong key detected, owner keeps access after restore |
 | 17.13a | Scheduled backups (timer) and off-server copy | NOT IMPLEMENTED | needs a systemd timer/cron on the VPS (owner) and an off-site target |
 | 17.14 | Redis / MongoDB as shared managed services | NOT IMPLEMENTED | sidecar path (17) covers them per project |
-| 18–21 | Object storage, volumes, queues, cache | NOT IMPLEMENTED | |
+| 18.1 | S3-compatible object storage service (Garage), private bucket + own key per bucket | IMPLEMENTED AND VERIFIED (V4) | `kova/objectstore.py`; test_objectstore RealGarage (Garage v1.0.1, boto3 client) |
+| 18.2 | Cross-tenant isolation (read, list, write, delete, policy, create bucket) | IMPLEMENTED AND VERIFIED (V4) | RealGarage.test_isolation_multipart_and_quota |
+| 18.3 | Signed temporary URLs (SigV4, ≤ 1 h; expire; tamper-proof) | IMPLEMENTED AND VERIFIED (V4) | AWS published test vector + RealGarage.test_signed_urls… |
+| 18.4 | Multipart uploads | IMPLEMENTED AND VERIFIED (V4) | RealGarage (boto3 multipart) |
+| 18.5 | Storage quota (size + object count, enforced by Garage), usage measurement | IMPLEMENTED AND VERIFIED (V4) | RealGarage: over-quota PUT refused; usage API |
+| 18.6 | Credentials in encrypted S3_* env vars, secret shown once, key rotation | IMPLEMENTED AND VERIFIED (V4) | StorageApi + RealGarage rotation |
+| 18.7 | File browser + download links in dashboard | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `app.js storageCard`; no browser |
+| 18.8 | Bucket delete (empties first), project delete cleanup | IMPLEMENTED AND VERIFIED (V4) | RealGarage delete → admin 404; StorageApi project delete |
+| 18.9 | Server compose + config/layout scripts | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `infra/storage/`; compose valid; `init_layout.py` run against test Garage |
+| 18.10 | Apps reach storage (bridge port + firewall rule) | BLOCKED BY INFRASTRUCTURE | owner: `codeskys-student-fw` ACCEPT tcp 3900 |
+| 18.11 | Lifecycle rules, CORS, bucket backups, public buckets | NOT IMPLEMENTED | |
+| 19 | Persistent volumes (beyond managed DB sidecar volumes) | NOT IMPLEMENTED | Coolify volume API not wired |
+| 20–21 | Queues, managed Redis cache | NOT IMPLEMENTED | |
 | 22 | Forms (pre) | PARTIALLY IMPLEMENTED | email, attachments: NOT IMPLEMENTED |
 | 23 | Env vars, encryption, masking, log redaction | IMPLEMENTED AND VERIFIED (pre + V2) | test_logs_diagnosis |
 | 24 | Subdomains, custom domains, tls-ask | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | |

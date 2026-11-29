@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 .venv/
 uploadsinfra/dbservice/dbservice.env
+infra/storage/storage.env
+infra/storage/garage.toml

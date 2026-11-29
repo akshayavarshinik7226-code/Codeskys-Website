@@ -742,8 +742,10 @@ def delete_project(slug):
                    "Try again shortly, or please contact support.", 503)
     from .dbservice import remove_project as drop_databases
     left = drop_databases(db, current_app.config, p["id"])
+    from .objectstore import remove_project as drop_buckets
+    left += drop_buckets(db, current_app.config, p["id"])
     if left:
-        return err("The project's managed database(s) " + ", ".join(left) + " could not be removed, so the project "
+        return err("The project's managed database(s) or storage bucket(s) " + ", ".join(left) + " could not be removed, so the project "
                    "was not deleted. Try again shortly, or please contact support.", 503)
     if p["provider_ref"] and p["provider"] == engine.COOLIFY:
         # Same guard as expiry: only a service Codeskys created for this project is deleted.

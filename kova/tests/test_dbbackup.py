@@ -75,7 +75,7 @@ class _Backups:
             b.verify(good)
 
     def test_only_managed_names_are_accepted(self):
-        for bad in ("postgres", "mysql", "x; drop database y", "../etc"):
+        for bad in ("postgres", "mysql", "x; drop database y", "../etc", "cs_p1_abcd\n"):
             with self.subTest(name=bad), self.assertRaises(SystemExit):
                 self.mod.backup(self.mod_engine, bad, keep=1)
 
