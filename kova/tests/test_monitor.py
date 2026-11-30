@@ -101,6 +101,22 @@ class Monitoring(PlatformCase):
         self.assertFalse(res["ok"])
         self.assertIsNone(res["status"])
 
+    def test_probe_connects_to_the_checked_address_only(self):
+        """DNS rebinding: the name resolves once (public), then to 127.0.0.1 — the probe never asks again."""
+        from unittest import mock
+        self.app.config.update(MONITOR_ALLOW_PRIVATE=False)
+        answers = iter([[(2, 1, 6, "", ("93.184.216.34", 443))], [(2, 1, 6, "", ("127.0.0.1", 443))]])
+        seen = []
+
+        def pinned(method, url, address, body, headers, timeout=10, ca_certs=None):
+            seen.append((method, url, address))
+            return type("R", (), {"status_code": 204})()
+        with mock.patch("socket.getaddrinfo", side_effect=lambda *a, **k: next(answers)), \
+                mock.patch("kova.outhooks.request_pinned", side_effect=pinned):
+            res = monitor.probe_url(self.app.config, "https://app.example.test/")
+        self.assertEqual(seen, [("GET", "https://app.example.test/", "93.184.216.34")])
+        self.assertTrue(res["ok"])
+
     def test_ssl_expiry_alert(self):
         self.conn.execute("INSERT INTO domains (project_id, hostname, status, verify_token, https, created_at) "
                           "VALUES (?, 'shop.example.test', 'verified', 't', 1, ?)", (self.pid, utcnow()))

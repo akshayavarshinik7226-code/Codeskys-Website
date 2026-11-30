@@ -87,7 +87,12 @@ class _Response:
 
 
 def post_pinned(url: str, address: str, body: bytes, headers: dict, timeout: float = TIMEOUT, ca_certs=None):
-    """POST to ``url`` over a connection to ``address`` (already checked): the host name is used only
+    """POST to ``url`` over a connection to ``address`` (already checked)."""
+    return request_pinned("POST", url, address, body, headers, timeout, ca_certs)
+
+
+def request_pinned(method: str, url: str, address: str, body, headers: dict, timeout: float = TIMEOUT, ca_certs=None):
+    """``method`` ``url`` over a connection to ``address`` (already checked): the host name is used only
     for SNI, certificate verification and the Host header, never resolved again."""
     import certifi
     import urllib3
@@ -100,7 +105,7 @@ def post_pinned(url: str, address: str, body: bytes, headers: dict, timeout: flo
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     host = parts.hostname if port == 443 else f"{parts.hostname}:{port}"
     try:
-        r = pool.urlopen("POST", path, body=body, headers={**headers, "Host": host}, redirect=False,
+        r = pool.urlopen(method, path, body=body, headers={**headers, "Host": host}, redirect=False,
                          retries=False, preload_content=False)
         r.release_conn()
         return _Response(r.status)

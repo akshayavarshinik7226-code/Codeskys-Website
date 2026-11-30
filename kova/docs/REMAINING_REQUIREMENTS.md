@@ -1,7 +1,7 @@
 # Remaining requirements — 30 Nov 2026
 
 Everything not yet IMPLEMENTED AND VERIFIED, grouped by what unblocks it. Row-level status is in
-`UPGRADE_TRACKER.md` (194 rows: 98 verified locally, 10 implemented but not live-verified, 7 partial,
+`UPGRADE_TRACKER.md` (195 rows: 99 verified locally, 10 implemented but not live-verified, 7 partial,
 75 not implemented, 4 blocked by infrastructure; 0 production-verified).
 
 ## A. Needs only development (no approval, no infrastructure) — in priority order
@@ -20,8 +20,7 @@ Everything not yet IMPLEMENTED AND VERIFIED, grouped by what unblocks it. Row-le
 5. **Organizations above teams**, org quotas, shared configuration.
 6. **Website analytics** (privacy-preserving, from `site_traffic` + referrer counts).
 7. Presets: Go, Rust, Ruby, .NET, Deno, Bun.
-8. Uptime probe: pinned-address GET (residual risk in SECURITY_AUDIT).
-9. Browser developer tools (editor, file explorer, Git, visual editor) — large; needs isolated
+8. Browser developer tools (editor, file explorer, Git, visual editor) — large; needs isolated
    workspace containers first.
 
 ## B. Needs the owner's approval on the VPS (code is ready)

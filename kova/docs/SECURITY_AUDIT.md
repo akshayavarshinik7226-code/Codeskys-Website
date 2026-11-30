@@ -27,13 +27,13 @@ boundary listed as "verified". Nothing here has been penetration-tested or check
 | 17 | Functions | Fresh container per invocation: no network, read-only root, `nobody`, cap-drop ALL, memory/CPU/pids/time limits; secrets never logged | test_functions RealRunner (real containers) |
 | 18 | Managed databases | Restricted role per tenant, CONNECT revoked from PUBLIC, connection limits, quota → read-only → suspend; tenants cannot see each other | Real* tests against PostgreSQL 16, MariaDB 11.4, MySQL 8.4, Redis 7, MongoDB 7 (30 Nov) |
 | 19 | Backups | Fernet-encrypted chunks; tampering, truncation and wrong key detected; restore only into an empty folder, unsafe tar paths refused | test_platform_backup, test_dbbackup |
+| 21 | Uptime probes | DNS rebinding: the probe resolved twice → it now connects to the checked address (`outhooks.request_pinned`) | test_probe_connects_to_the_checked_address_only |
 | 20 | Billing enforcement | Limits refuse with a visible reason; nothing fails silently; bandwidth is never cut off | test_entitlements |
 
 ## Residual risks (not fixed)
 
 | Risk | Severity | Why open / what is needed |
 |---|---|---|
-| Uptime probe DNS rebinding: the probe checks then lets `requests` resolve again | Low | only status code + latency are stored; switch to `post_pinned`-style pinned GET |
 | No dependency / image / secret-history scanning in builds | Medium | Trivy + Syft on the build server (BLOCKED BY INFRASTRUCTURE) |
 | No gVisor / seccomp profile for customer containers | Medium | runtime choice on the VPS |
 | No egress filtering for customer apps | Medium | firewall policy on the VPS |

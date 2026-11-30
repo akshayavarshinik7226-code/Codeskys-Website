@@ -91,21 +91,24 @@ def _close_alert(conn, project_id, kind, subject) -> bool:
 
 def probe_url(cfg, url: str) -> dict:
     """One GET of a deployment URL. Private addresses are refused unless MONITOR_ALLOW_PRIVATE (tests)."""
-    from .outhooks import HookError, checked_target
+    from .outhooks import HookError, checked_target, request_pinned
     if url.startswith("/"):
         base = cfg.get("PUBLIC_URL") or ""
         if not base:
             return {"ok": None, "error": "no public URL configured"}
         url = base + url
     try:
-        checked_target(url, cfg.get("MONITOR_ALLOW_PRIVATE", False))
+        _, addresses = checked_target(url, cfg.get("MONITOR_ALLOW_PRIVATE", False))
     except HookError as exc:
-        return {"ok": False, "status": None, "latency_ms": None, "error": str(exc)[:200]}
+        return {"ok": False, "status": None, "latency_ms": None, "error": str(exc).replace("Webhook", "Check")[:200]}
     started = time.monotonic()
+    headers = {"User-Agent": "Codeskys-Uptime/1"}
     try:
-        r = requests.get(url, timeout=PROBE_TIMEOUT, allow_redirects=False, stream=True,
-                         headers={"User-Agent": "Codeskys-Uptime/1"})
-        r.close()
+        if addresses:                       # connect to the address that was checked: no DNS rebinding
+            r = request_pinned("GET", url, addresses[0], None, headers, PROBE_TIMEOUT)
+        else:                               # private targets allowed (tests): nothing to pin
+            r = requests.get(url, timeout=PROBE_TIMEOUT, allow_redirects=False, stream=True, headers=headers)
+            r.close()
         ms = int((time.monotonic() - started) * 1000)
         return {"ok": r.status_code < 500, "status": r.status_code, "latency_ms": ms, "error": ""}
     except requests.RequestException as exc:

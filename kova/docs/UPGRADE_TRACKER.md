@@ -306,6 +306,7 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Image endpoint: no SSRF, no traversal, decompression bombs refused | IMPLEMENTED AND VERIFIED | siteperf.image | test_image_requests_are_confined_to_the_site, bomb test | — |
 | Form uploads: allow-list, caps, attachment-only download, no mail relay | IMPLEMENTED AND VERIFIED | forms.py | test_form_files | — |
 | CSV formula injection in reports | IMPLEMENTED AND VERIFIED | institutions.cohort_report | test_report_escapes… | — |
+| Uptime probes pinned to the checked address (no DNS rebinding) | IMPLEMENTED AND VERIFIED | monitor.probe_url, outhooks.request_pinned | test_probe_connects_to_the_checked_address_only | — |
 | Dependency scanning | NOT IMPLEMENTED | — | — | — |
 | Container image scanning | NOT IMPLEMENTED | — | — | — |
 | Secret scanning of repositories | PARTIALLY IMPLEMENTED | buildpolicy.py (pre-deploy secrets check) | test_buildpolicy | full-history scan |
@@ -336,16 +337,16 @@ See the generated block below; it counts rows by status.
 <!-- COUNTS -->
 | Status | Rows |
 |---|---|
-| IMPLEMENTED AND VERIFIED | 98 |
+| IMPLEMENTED AND VERIFIED | 99 |
 | IMPLEMENTED BUT NOT LIVE VERIFIED | 10 |
 | PARTIALLY IMPLEMENTED | 7 |
 | NOT IMPLEMENTED | 75 |
 | BLOCKED BY INFRASTRUCTURE | 4 |
 | BLOCKED BY EXTERNAL CONFIGURATION | 0 |
-| **Total** | **194** |
+| **Total** | **195** |
 
-* Implementation progress (implemented, verified or not, ÷ all rows): **108/194 = 56 %**; partially implemented rows (7) are not counted.
-* Verification progress (verified on this machine ÷ all rows): **98/194 = 51 %**. Production-verified: **0** rows (nothing released).
+* Implementation progress (implemented, verified or not, ÷ all rows): **109/195 = 56 %**; partially implemented rows (7) are not counted.
+* Verification progress (verified on this machine ÷ all rows): **99/195 = 51 %**. Production-verified: **0** rows (nothing released).
 * The rows cover the V4 brief's sections 2–18; they are not weighted by effort, so these are row counts, not a measure of how much of the 65-section specification's work is done.
 
 ## Test execution log — 30 Nov 2026
