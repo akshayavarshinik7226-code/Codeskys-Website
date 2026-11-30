@@ -20,7 +20,7 @@ deploy; variables; secrets by reference; approval gate) parsed and validated by 
 with stages run **inside the existing build path** (Coolify build or the function-runner style isolated
 container), never in the website process. Then §12 AI gateway (disabled until a provider is
 configured; OpenAI-compatible local endpoint first), then §10 Python/JS SDKs generated from
-`docs/openapi.json` (add the V4 routes to it first).
+`docs/openapi.json` (V4 routes are in it since 30 Nov; add request/response schemas).
 
 Owner-gated, in order: visual browser check of every new screen (Chrome extension was not connected in
 V3/V4) → staging image of this branch → migrations 14–24 on a **copy** of production `kova.db` →
@@ -209,7 +209,7 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Versioned API `/api/v1` + scoped tokens + OpenAPI | IMPLEMENTED AND VERIFIED (V2) | __init__.VersionPrefix, apidocs.py | test_cli, smoke | openapi.json lacks V4 routes |
 | Python SDK | NOT IMPLEMENTED | — | — | — |
 | JavaScript SDK | NOT IMPLEMENTED | — | — | — |
-| API documentation | PARTIALLY IMPLEMENTED | docs/openapi.json, apidocs.py | test_cli | V4 routes missing from openapi.json |
+| API documentation | PARTIALLY IMPLEMENTED | apidocs.py (generated from the route table), docs/openapi.json regenerated 30 Nov: 176 paths / 201 operations incl. V4 | test_cli | request/response schemas per route |
 | Browser code editor + syntax highlighting | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
 | Browser file explorer + file/folder editing | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
 | Git integration + revision history + diff | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |

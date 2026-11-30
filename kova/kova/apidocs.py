@@ -15,7 +15,9 @@ _PARAM = re.compile(r"<(?:(\w+):)?(\w+)>")
 TAGS = (("/api/admin", "admin"), ("/api/projects", "projects"), ("/api/deployments", "deployments"),
         ("/api/git", "git"), ("/api/hooks", "incoming webhooks"), ("/api/tokens", "account"),
         ("/api/account", "account"), ("/api/auth", "auth"), ("/api/billing", "billing"),
-        ("/api/public", "public"), ("/api/upload", "projects"))
+        ("/api/public", "public"), ("/api/upload", "projects"), ("/api/teams", "teams"), ("/api/invites", "teams"),
+        ("/api/institutions", "institutions"), ("/api/cohorts", "institutions"), ("/api/assignments", "institutions"),
+        ("/api/submissions", "institutions"), ("/api/my", "institutions"), ("/api/internal", "internal"))
 
 
 class VersionPrefix:
