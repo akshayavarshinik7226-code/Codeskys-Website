@@ -1,5 +1,10 @@
 # Codeskys feature status — updated 6 November 2026
 
+> **30 November 2026 (afternoon) — V4 continued:** CI/CD pipelines (`codeskys.yml`, isolated runner), optional
+> AI gateway (off by default), persistent volumes, SDKs, Garage re-verified with lifecycle rules, build
+> minutes report-only by default, and a real Chrome pass over 15 screens (one bug found and fixed).
+> Counts and evidence: `UPGRADE_TRACKER.md` (205 rows).
+>
 > **30 November 2026 — V4.** The per-requirement status (194 rows, with files, tests and evidence) is
 > [`UPGRADE_TRACKER.md`](UPGRADE_TRACKER.md); open work is in [`REMAINING_REQUIREMENTS.md`](REMAINING_REQUIREMENTS.md).
 > The tables below are older baselines kept for history.
