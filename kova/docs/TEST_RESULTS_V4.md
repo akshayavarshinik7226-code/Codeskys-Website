@@ -90,7 +90,11 @@ classes last ran on 29 Nov.
 
 ## Not executed (reported separately, as required)
 
-* Framework deployment harness (tests/e2e/framework_builds.py) — see the line below if it ran.
+* Framework harness `tests/e2e/framework_builds.py` (real Docker builds, hardened run, HTTP check), 30 Nov:
+  **13/15 PASS**; **FAIL Streamlit** (serves HTTP 200 without the app marker after 90 s), **FAIL Gradio**
+  (`ModuleNotFoundError: No module named 'requests'` at start). The harness also printed harmless
+  `UnicodeDecodeError` traces from reading Docker output with the Windows code page. Frameworks not in this
+  harness (PHP, Laravel, Java/Spring Boot, Go, Rust, Rails, ASP.NET Core, Docker, Docker Compose) were not run.
 * Any staging or production run; migrations on a production copy; load tests.
 * Real GitHub/GitLab commit statuses (the pull_request → pipeline path is now tested: test_pipeline_webhooks, 3 passed).
 * A real AI model (no provider configured; the gateway was tested against local stub servers).

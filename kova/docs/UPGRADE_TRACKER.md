@@ -15,7 +15,7 @@ IMPLEMENTED · NOT IMPLEMENTED · BLOCKED BY INFRASTRUCTURE · BLOCKED BY EXTERN
 
 ## Continuation point (read first)
 
-**Next task, exactly:** §7 advanced deployment strategies on the Coolify path — health-checked
+**Next task, exactly:** fix the Streamlit and Gradio presets (both passed on 19 Nov; likely upstream dependency changes — see TEST_RESULTS_V4), then §7 advanced deployment strategies on the Coolify path — health-checked
 replacement (keep the current app until the new one passes), then blue-green as two Coolify apps behind
 one Traefik router with a capacity check (`sysmetrics`) before creating the second slot. This needs a
 staging Coolify; locally only the decision logic can be tested. In parallel (no infrastructure):
@@ -138,7 +138,7 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Deno preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
 | Bun preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
 | WebSocket apps | IMPLEMENTED AND VERIFIED | websocket gate | test_app_gate_ws; live 15 Nov | — |
-| Real framework builds re-run in V4 | NOT IMPLEMENTED | — | — | staging run (owner) |
+| Real framework builds re-run in V4 | PARTIALLY IMPLEMENTED | tests/e2e/framework_builds.py (local Docker) | 30 Nov: **13/15 pass** (Next, React/Vite, CRA, Vue, Nuxt, SvelteKit, Angular, Astro, Gatsby, Node/Express, Flask, FastAPI, Django); **Streamlit FAIL** (HTTP 200, marker missing), **Gradio FAIL** (ModuleNotFoundError: requests) | fix both; PHP/Laravel/Java/Go/Rust/Rails/.NET/Docker/Compose are not in this harness |
 
 ### §6 Deployment management
 
@@ -363,13 +363,13 @@ See the generated block below; it counts rows by status.
 |---|---|
 | IMPLEMENTED AND VERIFIED | 129 |
 | IMPLEMENTED BUT NOT LIVE VERIFIED | 14 |
-| PARTIALLY IMPLEMENTED | 9 |
-| NOT IMPLEMENTED | 49 |
+| PARTIALLY IMPLEMENTED | 10 |
+| NOT IMPLEMENTED | 48 |
 | BLOCKED BY INFRASTRUCTURE | 4 |
 | BLOCKED BY EXTERNAL CONFIGURATION | 0 |
 | **Total** | **205** |
 
-* Implementation progress (implemented, verified or not, ÷ all rows): **143/205 = 70 %**; partially implemented rows (9) are not counted.
+* Implementation progress (implemented, verified or not, ÷ all rows): **143/205 = 70 %**; partially implemented rows (10) are not counted.
 * Verification progress (verified on this machine ÷ all rows): **129/205 = 63 %**. Production-verified: **0** rows (nothing released).
 * The rows cover the V4 brief's sections 2–18; they are not weighted by effort, so these are row counts, not a measure of how much of the 65-section specification's work is done.
 

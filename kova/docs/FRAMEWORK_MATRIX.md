@@ -1,5 +1,8 @@
 # Framework compatibility matrix (v2, 26 November 2026)
 
+> **30 November 2026 (afternoon), real re-run:** `tests/e2e/framework_builds.py` → 13/15 pass; **Streamlit and Gradio
+> fail** (details in TEST_RESULTS_V4.md). Until fixed, do not claim those two as working.
+>
 > **30 November 2026 — V4:** no framework preset changed in V3/V4 and the real builds below were **not
 > re-run** after the V2–V4 merges (Docker builds of the 46-case set need a staging run). New in V4 for
 > uploaded/static sites: Brotli/gzip and `/_codeskys/image` (see `UPGRADE_TRACKER.md` §7).

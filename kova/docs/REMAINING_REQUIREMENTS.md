@@ -1,8 +1,8 @@
 # Remaining requirements — 30 Nov 2026
 
 Everything not yet IMPLEMENTED AND VERIFIED, grouped by what unblocks it. Row-level status is in
-`UPGRADE_TRACKER.md` (205 rows: 129 verified locally, 14 implemented but not live-verified, 9 partial,
-49 not implemented, 4 blocked by infrastructure; 0 staging- or production-verified).
+`UPGRADE_TRACKER.md` (205 rows: 129 verified locally, 14 implemented but not live-verified, 10 partial,
+48 not implemented, 4 blocked by infrastructure; 0 staging- or production-verified).
 
 ## A. Needs only development (no approval, no infrastructure) — in priority order
 
