@@ -330,7 +330,7 @@ All V4 screens (Monitoring card, Status & incidents tab, People & access, Teams,
 Edge cache page, form files, Learning, Plan limits) are **IMPLEMENTED BUT NOT LIVE VERIFIED**: their APIs
 are tested, the JavaScript passes `node --check`, and no browser has rendered them.
 
-## Progress (computed from the tables above by `scratchpad/count_tracker.py`, not estimated)
+## Progress (computed from the tables above by `python docs/count_tracker.py docs/UPGRADE_TRACKER.md`, not estimated)
 
 See the generated block below; it counts rows by status.
 
