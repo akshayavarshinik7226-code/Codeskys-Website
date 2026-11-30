@@ -794,6 +794,39 @@ MIGRATIONS = [
         set_by INTEGER REFERENCES users(id) ON DELETE SET NULL, set_at TEXT NOT NULL
     );
     """,
+    # 25: CI/CD pipelines (kova.pipelines). Additive only.
+    """
+    CREATE TABLE pipeline_configs (
+        project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        yaml TEXT NOT NULL, updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE pipeline_secrets (
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        key TEXT NOT NULL, value_enc TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (project_id, key)
+    );
+    CREATE TABLE pipeline_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL, trigger TEXT NOT NULL, branch TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '',
+        pr_number INTEGER, status TEXT NOT NULL, config_json TEXT NOT NULL, error TEXT, workspace_ready INTEGER NOT NULL DEFAULT 0,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL, finished_at TEXT
+    );
+    CREATE INDEX idx_pipeline_runs ON pipeline_runs(project_id, id DESC);
+    CREATE TABLE pipeline_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL REFERENCES pipeline_runs(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, needs_json TEXT NOT NULL, spec_json TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0, exit_code INTEGER, log TEXT, approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        approved_at TEXT, deployment_id INTEGER, started_at TEXT, finished_at TEXT, duration_ms INTEGER
+    );
+    CREATE INDEX idx_pipeline_jobs ON pipeline_jobs(run_id);
+    CREATE TABLE pipeline_artifacts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL REFERENCES pipeline_jobs(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        size INTEGER NOT NULL, sha256 TEXT NOT NULL, stored_name TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

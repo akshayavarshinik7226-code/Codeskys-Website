@@ -1,0 +1,11 @@
+# React / Vite / any static frontend: install, test, build, audit, deploy main after approval.
+version: 1
+on:
+  push: {branches: [main]}
+  pull_request: {branches: [main]}
+jobs:
+  install: {stage: build, image: node:20-alpine, run: ["npm ci"]}
+  test: {stage: test, image: node:20-alpine, needs: [install], run: ["npm test --if-present"]}
+  audit: {stage: scan, image: node:20-alpine, needs: [install], allow_failure: true, run: ["npm audit --audit-level=high"]}
+  build: {stage: build, image: node:20-alpine, needs: [test], run: ["npm run build"], artifacts: [dist]}
+  production: {stage: deploy, needs: [build], deploy: true, environment: production, approval: true, branches: [main]}

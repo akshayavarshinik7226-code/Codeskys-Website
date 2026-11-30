@@ -219,6 +219,13 @@ def build_config() -> dict:
         # Build minutes (kova.entitlements): "report" (default) measures, shows and alerts but never blocks;
         # "enforce" refuses new deployments above allowance + grace. Accounts created before ENFORCE_FROM
         # stay report-only for EXISTING_GRACE_DAYS after it. Allowances per plan can be set here.
+        # CI/CD pipelines (kova.pipelines): commands run only on the host pipeline runner.
+        "PIPELINES_RUNNER_URL": os.environ.get("KOVA_PIPELINES_RUNNER_URL", "").strip(),
+        "PIPELINES_RUNNER_TOKEN": os.environ.get("KOVA_PIPELINES_RUNNER_TOKEN", "").strip(),
+        "PIPELINE_IMAGES": os.environ.get("KOVA_PIPELINE_IMAGES", "").strip(),
+        "PIPELINE_PARALLEL": int(os.environ.get("KOVA_PIPELINE_PARALLEL", "2")),
+        "PIPELINE_ARTIFACT_DAYS": int(os.environ.get("KOVA_PIPELINE_ARTIFACT_DAYS", "7")),
+        "PIPELINE_RUN_TIMEOUT": int(os.environ.get("KOVA_PIPELINE_RUN_TIMEOUT", "7200")),
         "BUILD_MINUTES_MODE": os.environ.get("KOVA_BUILD_MINUTES_MODE", "report").strip().lower(),
         "BUILD_MINUTES_GRACE_PCT": int(os.environ.get("KOVA_BUILD_MINUTES_GRACE_PCT", "10")),
         "BUILD_MINUTES_ENFORCE_FROM": os.environ.get("KOVA_BUILD_MINUTES_ENFORCE_FROM", "").strip(),

@@ -1,0 +1,17 @@
+# Full stack in one repository: frontend/ (Node) and backend/ (Python) tested in parallel, then deployed.
+version: 1
+on:
+  push: {branches: [main, "release/*"]}
+  manual: true
+jobs:
+  frontend:
+    stage: test
+    image: node:20-alpine
+    run: ["cd frontend && npm ci && npm test --if-present && npm run build"]
+    artifacts: [frontend/dist]
+  backend:
+    stage: test
+    image: python:3.12-slim
+    run: ["cd backend && python -m venv /tmp/v && /tmp/v/bin/pip install -r requirements.txt pytest && /tmp/v/bin/python -m pytest -q"]
+  preview: {stage: deploy, needs: [frontend, backend], deploy: true, environment: preview, branches: ["release/*"]}
+  production: {stage: deploy, needs: [frontend, backend], deploy: true, environment: production, approval: true, branches: [main]}

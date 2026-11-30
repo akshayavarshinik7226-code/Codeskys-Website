@@ -228,6 +228,8 @@ def sweep(conn, app_config):
     monitor_sweep(conn, app_config)
     from .siteperf import sweep as site_cache_sweep
     site_cache_sweep(conn, app_config)
+    from .pipelines import sweep as pipelines_sweep
+    pipelines_sweep(conn, app_config)
 
     from .uploads import sweep_files       # lazy: uploads imports engine
     sweep_files(conn, app_config)

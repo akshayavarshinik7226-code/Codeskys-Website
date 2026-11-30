@@ -1,0 +1,17 @@
+# Python API (Flask / FastAPI / Django): tests with pytest, dependency audit, nightly run, deploy on main.
+version: 1
+on:
+  push: {branches: [main]}
+  schedule: "0 2 * * *"
+variables: {PYTHONDONTWRITEBYTECODE: "1"}
+jobs:
+  test:
+    stage: test
+    image: python:3.12-slim
+    run: ["python -m venv /tmp/v", "/tmp/v/bin/pip install -r requirements.txt pytest", "/tmp/v/bin/python -m pytest -q"]
+  audit:
+    stage: scan
+    image: python:3.12-slim
+    allow_failure: true
+    run: ["python -m venv /tmp/a", "/tmp/a/bin/pip install pip-audit", "/tmp/a/bin/pip-audit -r requirements.txt"]
+  production: {stage: deploy, needs: [test], deploy: true, environment: production, branches: [main]}

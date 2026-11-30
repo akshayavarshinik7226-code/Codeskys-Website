@@ -1188,7 +1188,7 @@
   const PROJECT_TABS = [["", "Overview"], ["deployments", "Deployments"], ["domains", "Domains"], ["env", "Environment"], ["activity", "Activity"], ["settings", "Settings"]];
   const PROJECT_NAV = [
     { group: "Workspace", items: [["", "Project overview"], ["settings", "Project configuration"]] },
-    { group: "Build & delivery", items: [["deployments", "Deployments"], ["previews", "Deploy previews"], ["agents", "Agent / build runners"], ["devops", "DevOps"]] },
+    { group: "Build & delivery", items: [["deployments", "Deployments"], ["pipelines", "Pipelines"], ["previews", "Deploy previews"], ["agents", "Agent / build runners"], ["devops", "DevOps"]] },
     { group: "Infrastructure", items: [["compute", "Cloud compute"], ["database", "Database"], ["storage", "Data & storage"], ["functions", "Functions"]] },
     { group: "Security & network", items: [["identity", "Identity & analytics"], ["security", "Web security"], ["env", "Environment variables"], ["domains", "Domain management"], ["edge", "Edge network"]] },
     { group: "Operations", items: [["forms", "Forms"], ["observability", "Observability"], ["activity", "Activity logs"], ["docs", "Documentation"]] },
@@ -2735,6 +2735,60 @@
     });
     setView(view(head, card));
   });
+
+  // ---------------------------------------------------------------- PIPELINES (kova.pipelines)
+  const PL_BADGE = { success: "ok", failed: "bad", cancelled: "warn", skipped: "", running: "accent", queued: "", pending: "", waiting_approval: "warn", cancelling: "warn" };
+  K.route("projects/:slug/pipelines", (a) => projectShell(a.slug, "pipelines", async (p, body) => {
+    const d = await Api.get("/api/projects/" + p.slug + "/pipelines");
+    const canEdit = p.my_role !== "viewer";
+    if (!d.available) body.append(el("div", "callout info", svg("info") + "<div>Pipelines are not available on this Codeskys server yet: no pipeline runner is configured. You can still write and validate <code>codeskys.yml</code> here.</div>"));
+    const ed = el("div", "card card-pad stack");
+    ed.append(el("h3", "", "codeskys.yml"));
+    ed.append(el("p", "muted small", "Jobs run in isolated containers on the pipeline runner. Images allowed on this server: " + d.images.map((x) => "<code>" + esc(x) + "</code>").join(", ") + ". Format: <code>docs/PIPELINES.md</code>."));
+    const ta = el("textarea", "input mono"); ta.rows = 16; ta.value = d.yaml || "version: 1\non:\n  push: {branches: [main]}\n  manual: true\njobs:\n  test:\n    stage: test\n    image: " + d.images[0] + "\n    run: [\"npm ci\", \"npm test\"]\n"; ta.disabled = !canEdit;
+    ed.append(ta);
+    const msg = el("div", "small"); if (d.problem) msg.innerHTML = "<span class='bad'>Saved config has problems: " + esc(d.problem) + "</span>"; ed.append(msg);
+    if (canEdit) {
+      const row = el("div", "row");
+      row.append(K.btn("Validate", { cls: "ghost sm", onClick: async () => { const r = await Api.post("/api/projects/" + p.slug + "/pipelines/validate", { yaml: ta.value }); msg.innerHTML = r.ok ? "Valid: " + Object.keys(r.config.jobs).length + " jobs." : "<span class='bad'>" + esc(r.error) + "</span>"; } }),
+        K.btn("Save", { cls: "accent sm", onClick: async () => { try { await Api.put("/api/projects/" + p.slug + "/pipelines/config", { yaml: ta.value }); toast("Pipeline saved"); K.render(); } catch (e) { msg.innerHTML = "<span class='bad'>" + esc(e.message) + "</span>"; } } }));
+      if (d.available && d.yaml) row.append(K.btn("Run pipeline", { cls: "sm", icon: "play", onClick: async () => { try { const r = await Api.post("/api/projects/" + p.slug + "/pipelines/runs", {}); go("#/projects/" + p.slug + "/pipelines/" + r.run.id); } catch (e) { toast(e.message, "error"); } } }));
+      ed.append(row);
+    }
+    body.append(ed);
+    const sc = el("div", "card card-pad stack"); sc.style.marginTop = "16px";
+    sc.append(el("h3", "", "Pipeline secrets"), el("p", "muted small", "Encrypted; given only to jobs that list them under <code>secrets:</code>, and replaced by *** in logs."));
+    d.secrets.forEach((k) => { const r = el("div", "row small", "<code style='flex:1'>" + esc(k) + "</code>"); if (canEdit) r.append(K.btn("Delete", { cls: "sm danger-ghost", onClick: async () => { await Api.del("/api/projects/" + p.slug + "/pipelines/secrets/" + encodeURIComponent(k)); K.render(); } })); sc.append(r); });
+    if (canEdit) { const f = el("div", "row"); const k = el("input", "input mono"); k.placeholder = "NAME"; const v = el("input", "input"); v.type = "password"; v.placeholder = "value"; v.style.flex = "1";
+      f.append(k, v, K.btn("Add", { cls: "sm", onClick: async () => { try { await Api.put("/api/projects/" + p.slug + "/pipelines/secrets", { key: k.value.trim(), value: v.value }); K.render(); } catch (e) { toast(e.message, "error"); } } })); sc.append(f); }
+    body.append(sc);
+    const runs = el("div", "card"); runs.style.marginTop = "16px";
+    runs.append(el("div", "card-head", "<div><h3>Runs</h3><p>Latest 30</p></div>"));
+    if (!d.runs.length) runs.append(el("div", "card-pad muted", "No runs yet."));
+    d.runs.forEach((r) => { const row = el("a", "card-pad row"); row.href = "#/projects/" + p.slug + "/pipelines/" + r.id; row.style.borderTop = "1px solid var(--line)";
+      row.innerHTML = "<b>#" + r.number + "</b><span class='badge " + (PL_BADGE[r.status] || "") + "'>" + esc(r.status) + "</span><span class='muted small' style='flex:1'>" + esc(r.trigger) + " · " + esc(r.branch || "") + (r.commit_sha ? " · <code>" + esc(r.commit_sha.slice(0, 7)) + "</code>" : "") + "</span><span class='muted small'>" + esc(timeAgo(r.created_at)) + "</span>";
+      runs.append(row); });
+    body.append(runs);
+  }));
+  K.route("projects/:slug/pipelines/:runId", (a) => projectShell(a.slug, "pipelines", async (p, body) => {
+    const r = (await Api.get("/api/projects/" + p.slug + "/pipelines/runs/" + a.runId)).run;
+    const canEdit = p.my_role !== "viewer";
+    const head = el("div", "row");
+    head.append(el("h3", "", "Pipeline #" + r.number), el("span", "badge " + (PL_BADGE[r.status] || ""), esc(r.status)), el("span", "muted small", esc(r.trigger) + " · " + esc(r.branch || "") + (r.pr_number ? " · PR #" + r.pr_number : "")));
+    if (canEdit && ["running", "cancelling"].includes(r.status)) head.append(K.btn("Cancel", { cls: "sm danger-ghost", onClick: async () => { await Api.post("/api/projects/" + p.slug + "/pipelines/runs/" + r.id + "/cancel"); K.render(); } }));
+    if (canEdit && ["failed", "cancelled"].includes(r.status)) head.append(K.btn("Re-run failed jobs", { cls: "sm", icon: "refresh", onClick: async () => { await Api.post("/api/projects/" + p.slug + "/pipelines/runs/" + r.id + "/retry"); K.render(); } }));
+    head.append(K.btn("Refresh", { cls: "sm ghost", onClick: () => K.render() }));
+    body.append(head);
+    r.jobs.forEach((j) => {
+      const c = el("div", "card card-pad stack"); c.style.marginTop = "12px";
+      c.append(el("div", "row", "<b>" + esc(j.name) + "</b><span class='muted small'>" + esc(j.stage) + (j.needs.length ? " · after " + esc(j.needs.join(", ")) : "") + (j.environment ? " · " + esc(j.environment) : "") + "</span><span class='badge " + (PL_BADGE[j.status] || "") + "'>" + esc(j.status.replace("_", " ")) + "</span>" + (j.duration_ms != null ? "<span class='muted small'>" + duration(j.duration_ms) + "</span>" : "")));
+      if (j.status === "waiting_approval" && canEdit) c.append(K.btn("Approve" + (j.environment === "production" ? " production deploy" : ""), { cls: "accent sm", onClick: async () => { try { await Api.post("/api/projects/" + p.slug + "/pipelines/runs/" + r.id + "/jobs/" + j.id + "/approve"); toast("Approved"); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+      if (j.deployment_id) { const l = el("a", "link small", "Deployment created"); l.href = "#/projects/" + p.slug + "/deployments/" + j.deployment_id; c.append(l); }
+      if (j.artifact && canEdit) { const l = el("a", "link small", "Download artifacts (" + fmtBytes(j.artifact.size) + ", until " + esc(j.artifact.expires_at.slice(0, 10)) + ")"); l.href = "/api/projects/" + p.slug + "/pipelines/artifacts/" + j.artifact.id; c.append(l); }
+      if (j.log) { const pre = el("pre", "log mono small"); pre.textContent = j.log; pre.style.maxHeight = "320px"; pre.style.overflow = "auto"; c.append(pre); }
+      body.append(c);
+    });
+  }));
 
   // ---------------------------------------------------------------- GLOBAL DEPLOYMENTS
   K.route("deployments", async (_a, params) => {

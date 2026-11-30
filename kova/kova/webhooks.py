@@ -68,6 +68,16 @@ def _trigger(conn, project, branch, sha, message, provider, delivery_id):
 
     if project["is_paused"]:
         return False, "Project is paused."
+    from flask import current_app
+    from .pipelines import PipelineError, on_push
+    try:                                  # codeskys.yml with on.push: the pipeline runs (and deploys) instead
+        run_id = on_push(conn, current_app.config, project, branch, sha, provider)
+    except PipelineError as exc:
+        return False, f"Pipeline not started: {exc}"
+    if run_id:
+        audit("pipeline.webhook", target=f"run {run_id}", detail=f"{provider} {delivery_id}"[:200],
+              ip=request.remote_addr, project_id=project["id"])
+        return True, f"pipeline:{run_id}"
     if not project["auto_deploy"]:
         return False, "Automatic deployments are turned off for this project."
     if branch and project["branch"] and branch != project["branch"]:
@@ -87,6 +97,12 @@ def _trigger(conn, project, branch, sha, message, provider, delivery_id):
     audit("deploy.webhook", target=f"#{dep_id}", detail=f"{provider} {delivery_id}"[:200],
           ip=request.remote_addr, project_id=project["id"])
     return True, dep_id
+
+
+def _answer(queued, detail):
+    if queued and str(detail).startswith("pipeline:"):
+        return _reply(True, "Pipeline started.", pipeline_run_id=int(str(detail).split(":", 1)[1]))
+    return _reply(True, "Deployment queued." if queued else str(detail), **({"deployment_id": detail} if queued else {}))
 
 
 @bp.post("/github/<hook_id>")
@@ -112,6 +128,8 @@ def github(hook_id):
     if event == "ping":
         _record(conn, project["id"], "github", delivery or "ping", event, "", "ping acknowledged")
         return _reply(True, "Webhook configured correctly.")
+    if event == "pull_request":
+        return _github_pull_request(conn, project, raw, delivery)
     if event != "push":
         return _reply(True, f"Ignored '{event}' event.")
     if _already_delivered(conn, "github", delivery):
@@ -135,8 +153,35 @@ def github(hook_id):
     conn.execute("UPDATE webhook_deliveries SET result = ? WHERE provider = 'github' AND delivery_id = ?",
                  (f"deployment {detail}" if queued else str(detail), delivery or sha))
     conn.commit()
-    return _reply(True, "Deployment queued." if queued else str(detail),
-                  **({"deployment_id": detail} if queued else {}))
+    return _answer(queued, detail)
+
+
+def _github_pull_request(conn, project, raw, delivery):
+    """A verified GitHub pull_request event: run the pipeline when codeskys.yml has on.pull_request."""
+    from flask import current_app
+    from .pipelines import PipelineError, on_pull_request
+    if _already_delivered(conn, "github", delivery):
+        return _reply(True, "Duplicate delivery ignored.")
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return _reply(False, "Payload was not valid JSON.", 400)
+    if body.get("action") not in ("opened", "synchronize", "reopened"):
+        return _reply(True, f"Ignored pull_request '{body.get('action')}'.")
+    pr = body.get("pull_request") or {}
+    head, base = pr.get("head") or {}, pr.get("base") or {}
+    if (head.get("repo") or {}).get("full_name") != project["repo_full_name"]:
+        return _reply(True, "Pull requests from forks do not run pipelines (they could read pipeline secrets).")
+    sha = head.get("sha") or ""
+    if not _record(conn, project["id"], "github", delivery or sha, "pull_request", sha, "accepted"):
+        return _reply(True, "Duplicate delivery ignored.")
+    try:
+        run_id = on_pull_request(conn, current_app.config, project, base.get("ref") or "", head.get("ref") or "", sha,
+                                 body.get("number"))
+    except PipelineError as exc:
+        return _reply(True, f"Pipeline not started: {exc}")
+    return _reply(True, "Pipeline started." if run_id else "No pipeline for this pull request.",
+                  **({"pipeline_run_id": run_id} if run_id else {}))
 
 
 @bp.post("/gitlab/<hook_id>")
@@ -180,8 +225,7 @@ def gitlab(hook_id):
     conn.execute("UPDATE webhook_deliveries SET result = ? WHERE provider = 'gitlab' AND delivery_id = ?",
                  (f"deployment {detail}" if queued else str(detail), delivery or sha))
     conn.commit()
-    return _reply(True, "Deployment queued." if queued else str(detail),
-                  **({"deployment_id": detail} if queued else {}))
+    return _answer(queued, detail)
 
 
 @bp.post("/deploy/<token>")
