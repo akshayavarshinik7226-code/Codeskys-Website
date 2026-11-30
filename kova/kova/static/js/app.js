@@ -2108,6 +2108,7 @@
     cards.push(await outgoingHooksCard(p));
     cards.push(await databasesCard(p));
     cards.push(await storageCard(p));
+    cards.push(await volumesCard(p));
     cards.push(await functionsCard(p));
     cards.push(await monitoringCard(p));
     cards.push(await peopleCard(p));
@@ -2467,6 +2468,34 @@
     [["name", "Name"], ["base_url", "Base URL (…/v1)"], ["models", "Models (comma-separated)"], ["api_key", "API key (optional)"], ["priority", "Priority (lower first)"], ["price_in_per_1k", "USD per 1K input tokens"], ["price_out_per_1k", "USD per 1K output tokens"], ["monthly_budget_usd", "Monthly budget USD (0 = none)"]].forEach(([k, l]) => { const x = inputField(l, ""); if (k === "api_key") x.input.type = "password"; fields[k] = x.input; f.append(x.field); });
     list.append(f, K.btn("Add provider", { cls: "accent sm", icon: "plus", onClick: async () => { const b = {}; Object.entries(fields).forEach(([k, i]) => { if (i.value) b[k] = i.value; }); try { await Api.post("/api/admin/ai/providers", b); K.render(); } catch (e) { toast(e.message, "error"); } } }));
     body.append(list);
+  }
+  // Persistent volumes (kova.volumes): kept across deployments; attach/detach applies from the next deployment.
+  async function volumesCard(p) {
+    const card = el("div", "card setting");
+    card.append(el("div", "card-head", "<div><h3>Persistent volumes</h3><p>Folders whose files survive redeploys and restarts (uploads, SQLite files, caches). Container apps only.</p></div>"));
+    const body = el("div", "card-pad stack"); card.append(body);
+    let d;
+    try { d = await Api.get("/api/projects/" + p.slug + "/volumes"); } catch (e) { body.append(el("div", "muted", esc(e.message))); return card; }
+    const canEdit = p.my_role !== "viewer", admin = p.my_role === "owner" || p.my_role === "admin";
+    if (!d.volumes.length) body.append(el("div", "muted small", "No volumes. Your plan allows " + d.limit.volumes + " volume(s), " + d.limit.total_mb + " MB per project."));
+    d.volumes.forEach((v) => {
+      const row = el("div", "row small", "<div style='flex:1'><b>" + esc(v.name) + "</b> at <code>" + esc(v.mount_path) + "</code><div class='muted'>" + v.size_mb + " MB · " + esc(v.status) +
+        (v.used_bytes != null ? " · " + fmtBytes(v.used_bytes) + " used (measured " + esc(timeAgo(v.measured_at)) + ")" : " · not measured yet") + (v.protected ? " · protected" : "") + "</div></div>");
+      const base = "/api/projects/" + p.slug + "/volumes/" + v.id;
+      if (canEdit && v.status !== "deleting") row.append(K.btn(v.status === "active" ? "Detach" : "Attach", { cls: "sm ghost", onClick: async () => { const r = await Api.patch(base, { status: v.status === "active" ? "detached" : "active" }); toast(r.note); K.render(); } }));
+      if (admin && v.status !== "deleting") {
+        row.append(K.btn(v.protected ? "Unprotect" : "Protect", { cls: "sm ghost", onClick: async () => { await Api.patch(base, { protected: !v.protected }); K.render(); } }));
+        if (!v.protected) row.append(K.btn("Delete", { cls: "sm danger-ghost", onClick: () => { const b = el("div"); const f = inputField("Type " + v.name + " to delete its data", ""); b.append(f.field);
+          confirmModal({ title: "Delete volume " + v.name + "?", body: b, danger: true, confirmLabel: "Delete data", onConfirm: async () => { await Api.del(base, { confirm: f.input.value.trim() }); K.render(); } }); } }));
+      }
+      body.append(row);
+    });
+    if (canEdit) {
+      const f = el("div", "row"); const n = el("input", "input mono"); n.placeholder = "data"; const m = el("input", "input mono"); m.placeholder = "/data"; const s = el("input", "input"); s.type = "number"; s.value = "256"; s.style.maxWidth = "100px";
+      f.append(n, m, s, K.btn("Add volume", { cls: "sm", icon: "plus", onClick: async () => { try { const r = await Api.post("/api/projects/" + p.slug + "/volumes", { name: n.value.trim(), mount_path: m.value.trim(), size_mb: Number(s.value) }); toast(r.note); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+      body.append(f, el("div", "muted small", "Mount paths under /data, /srv, /var/lib, /app, /home, /uploads or /storage. Size is a measured quota; you are alerted above it."));
+    }
+    return card;
   }
   // People & access (kova.teams): direct project members, invitations and the project's team.
   async function peopleCard(p) {

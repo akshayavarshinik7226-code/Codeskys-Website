@@ -649,6 +649,31 @@ def with_databases(doc: dict, *, slug: str, deployment: int, databases: list, ap
     return assert_safe_multi({"services": services, "volumes": volumes})
 
 
+def with_volumes(doc: dict, *, volumes: list) -> dict:
+    """Add the project's persistent named volumes [(docker name, mount path)] to the app service. A single-app
+    document becomes the equivalent multi-service document (as with_databases does); nothing else changes."""
+    from .multiservice import MAX_VOLUMES
+    if not _is_multi(doc):
+        assert_safe_service(doc)
+        doc = {"services": {"app": dict(doc["services"]["app"])}, "volumes": {}}
+    else:
+        doc = {"services": {k: dict(v) for k, v in doc["services"].items()}, "volumes": dict(doc.get("volumes") or {})}
+    app = doc["services"]["app"]
+    mounts = list(app.get("volumes") or [])
+    for name, target in volumes:
+        _check(_VOL_NAME, name, "volume name")
+        if not isinstance(target, str) or not _ABS_PATH.match(target) or ".." in target.split("/"):
+            raise ComposeError("invalid volume mount path")
+        if any(m["target"] == target for m in mounts):
+            raise ComposeError(f"two volumes are mounted at {target}")
+        mounts.append({"type": "volume", "source": name, "target": target})
+        doc["volumes"][name] = {}
+    if len(doc["volumes"]) > MAX_VOLUMES:
+        raise ComposeError(f"at most {MAX_VOLUMES} volumes per deployment")
+    app["volumes"] = mounts
+    return assert_safe_multi(doc)
+
+
 def assert_safe_multi(doc: dict) -> dict:
     """Refuse a multi-service document that generate_multi() could not have written."""
     from .multiservice import (DATA_CAPS, DATA_IMAGES, DEPENDS_CONDITIONS, MAX_SERVICES, MAX_VOLUMES, VULNERABLE,

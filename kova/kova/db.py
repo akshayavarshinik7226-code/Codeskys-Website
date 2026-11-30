@@ -851,6 +851,18 @@ MIGRATIONS = [
     CREATE INDEX idx_ai_usage_user ON ai_usage(user_id, ts);
     CREATE INDEX idx_ai_usage_key ON ai_usage(key_id, ts);
     """,
+    # 27: persistent application volumes (kova.volumes). Additive only.
+    """
+    CREATE TABLE project_volumes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, mount_path TEXT NOT NULL, size_mb INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active','detached','deleting','deleted')),
+        protected INTEGER NOT NULL DEFAULT 1, used_bytes INTEGER, measured_at TEXT, created_at TEXT NOT NULL, deleted_at TEXT
+    );
+    CREATE INDEX idx_project_volumes ON project_volumes(project_id, status);
+    CREATE TABLE deleted_volume_names (name TEXT NOT NULL, project_slug TEXT NOT NULL, deleted_at TEXT NOT NULL);
+    """,
 ]
 
 

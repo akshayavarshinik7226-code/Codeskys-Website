@@ -765,6 +765,8 @@ def delete_project(slug):
         note = engine.teardown_coolify_app(db, current_app.config, p)
         if "deleted" not in note and "already gone" not in note:
             current_app.logger.warning("Coolify delete for project %s: %s", slug, note)
+    from .volumes import remember_for_deletion
+    remember_for_deletion(db, p)                  # the host agent removes the volumes' data
     db.execute("DELETE FROM projects WHERE id = ?", (p["id"],))
     db.commit()
     from . import uploads

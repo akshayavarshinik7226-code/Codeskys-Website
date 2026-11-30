@@ -1180,6 +1180,17 @@ def _run_coolify_compose(conn, app_config, api, s, dep, project, domain, beat, p
                                                 app_env=manageddb.app_env(databases))
     except composegen.ComposeError as exc:
         raise CoolifyError(f"Could not prepare the deployment: {exc}.") from None
+    from . import volumes as project_volumes
+    attached = project_volumes.active_for(conn, project["id"])
+    if attached:
+        try:
+            doc = composegen.with_volumes(doc, volumes=[(project_volumes.volume_name(project["slug"], v["name"]), v["mount_path"])
+                                                        for v in attached])
+        except composegen.ComposeError as exc:
+            raise CoolifyError(f"Could not attach the project's volumes: {exc}.") from None
+        _log(conn, dep_id, "Persistent volumes: " + ", ".join(f"{v['name']} at {v['mount_path']}" for v in attached)
+             + " (data kept across deployments).", stage="provisioning")
+        s = dict(s, multi=True)
     if auto["overrides"].get("start_command"):
         s = dict(s, start_command=auto["overrides"]["start_command"])     # what really runs, for failure messages
     for hint in ("missing_database", "output_mismatch"):

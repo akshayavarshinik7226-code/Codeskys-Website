@@ -84,7 +84,7 @@ def seed():
 
 SCREENS = [
     # (who, hash or path, expected texts, action)
-    ("sam", "#/projects/web-app/settings", ["Monitoring", "People & access", "AI assistance", "Managed databases", "Object storage", "Functions"], None),
+    ("sam", "#/projects/web-app/settings", ["Monitoring", "People & access", "AI assistance", "Managed databases", "Object storage", "Persistent volumes", "Functions"], None),
     ("sam", "#/projects/web-app/pipelines", ["codeskys.yml", "Pipeline secrets", "Runs"], "pipeline"),
     ("sam", "#/projects/web-app/edge", ["Edge network", "not active"], None),
     ("sam", "#/projects/web-app/forms", ["Apply"], None),
