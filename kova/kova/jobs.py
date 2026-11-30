@@ -226,6 +226,8 @@ def sweep(conn, app_config):
     queued += functions_sweep(conn, app_config)
     from .monitor import sweep as monitor_sweep
     monitor_sweep(conn, app_config)
+    from .siteperf import sweep as site_cache_sweep
+    site_cache_sweep(conn, app_config)
 
     from .uploads import sweep_files       # lazy: uploads imports engine
     sweep_files(conn, app_config)

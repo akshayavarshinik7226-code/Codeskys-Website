@@ -74,11 +74,12 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .monitor import bp as monitor_bp
     from .teams import bp as teams_bp
     from .mfa import bp as mfa_bp
+    from .siteperf import bp as siteperf_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
                       providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, uploads_bp, upi_bp,
                       statichost_bp, outhooks_bp, sysmetrics_bp, apidocs_bp, dbservice_bp, objectstore_bp,
-                      functions_bp, monitor_bp, teams_bp, mfa_bp):
+                      functions_bp, monitor_bp, teams_bp, mfa_bp, siteperf_bp):
         app.register_blueprint(blueprint)
     app.wsgi_app = VersionPrefix(app.wsgi_app)
 

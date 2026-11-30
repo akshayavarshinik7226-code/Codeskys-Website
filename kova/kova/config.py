@@ -57,6 +57,7 @@ def build_config() -> dict:
         "SECRET_KEY": _secret_key(instance, env),
         "DATABASE": str(instance / "kova.db"),
         "INSTANCE_DIR": str(instance),
+        "SITE_CACHE_DIR": os.environ.get("KOVA_SITE_CACHE_DIR") or str(instance / "site-cache"),
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",
         "SESSION_COOKIE_SECURE": os.environ.get("KOVA_COOKIE_SECURE", "0") == "1",

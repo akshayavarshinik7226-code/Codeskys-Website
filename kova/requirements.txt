@@ -8,3 +8,6 @@ psycopg[binary]>=3.2
 PyMySQL>=1.1
 redis>=5.0
 pymongo>=4.6
+# Live-site image optimisation and Brotli (kova.siteperf)
+Pillow>=11.3
+Brotli>=1.1

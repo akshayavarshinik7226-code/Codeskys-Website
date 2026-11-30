@@ -686,6 +686,13 @@ def serve_site(slug: str, subpath: str):
     by_host = bool(host_site_slug(current_app.config))
     rules = site_rules(root)
     extra = headers_for(rules["headers"], path)
+    if path == "/_codeskys/image":                 # kova.siteperf: resized / converted images of this site
+        from . import siteperf
+        try:
+            return _site_headers(siteperf.image(current_app.config, db, project, dep, root,
+                                                lambda p: _site_file(root, p)), by_host)
+        except siteperf.ImageError as exc:
+            return _site_headers(current_app.response_class(str(exc), status=exc.status, mimetype="text/plain"), by_host)
     rel, add_slash = _site_file(root, subpath)
     if add_slash:
         return redirect(request.path + "/", 301)
@@ -715,7 +722,9 @@ def serve_site(slug: str, subpath: str):
             rel, status = "404.html", 404
         else:
             return current_app.response_class("404 — page not found", status=404, mimetype="text/plain")
-    resp = send_from_directory(root, rel, conditional=True, max_age=0)
+    from . import siteperf
+    packed = siteperf.compressed(current_app.config, dep["id"], root, rel)
+    resp = siteperf.send_compressed(packed) if packed else send_from_directory(root, rel, conditional=True, max_age=0)
     resp.status_code = status if status != 200 else resp.status_code
     resp.headers.update(extra)
     resp = _site_headers(resp, by_host, extra)

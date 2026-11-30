@@ -1849,8 +1849,22 @@
   K.route("projects/:slug/functions", (a) => projectShell(a.slug, "functions", async (_p, body) => {
     featureUnavailable(body, "Functions", "Deploy request handlers, scheduled jobs and background functions.", "A sandboxed function runtime and lifecycle controller. The current container deployment must not be mislabeled as serverless functions.");
   }));
-  K.route("projects/:slug/edge", (a) => projectShell(a.slug, "edge", async (_p, body) => {
-    featureUnavailable(body, "Edge network", "Configure CDN caching and global content delivery.", "A CDN/edge provider, domain delegation, cache invalidation integration and edge analytics.");
+  K.route("projects/:slug/edge", (a) => projectShell(a.slug, "edge", async (p, body) => {
+    // kova.siteperf: what Codeskys itself does for uploaded sites. A CDN is a separate, unavailable service.
+    if (p.source_type === "upload") {
+      const c = el("div", "card card-pad stack");
+      const base = p.live_url || ("/live/" + p.slug + "/");
+      c.innerHTML = "<h3 style='margin:0'>Compression, images and cache</h3>" +
+        "<p class='muted small'>Text files over 1 KB are sent Brotli- or gzip-compressed. Images can be resized and converted to AVIF or WebP on request, for example:</p>" +
+        "<code class='small'>&lt;img src=\"/_codeskys/image?url=/img/photo.jpg&amp;w=640\" srcset=\"/_codeskys/image?url=/img/photo.jpg&amp;w=640 640w, /_codeskys/image?url=/img/photo.jpg&amp;w=1200 1200w\"&gt;</code>" +
+        "<p class='muted small'>Widths snap to 16–3840 px steps; <code>q</code> sets quality (30–95), <code>fm</code> = auto, avif, webp, jpeg or png. Every deployment starts with an empty cache. This cache is on the Codeskys server only — it is not a CDN.</p>";
+      if (p.my_role !== "viewer") c.append(K.btn("Purge cache now", { cls: "sm ghost", icon: "refresh", onClick: async () => {
+        try { const r = await Api.post("/api/projects/" + p.slug + "/cache/purge"); toast(r.files + " cached files removed"); } catch (e) { toast(e.message, "error"); } } }));
+      c.append(el("a", "link small", "Open the live site")); c.lastChild.href = base; c.lastChild.target = "_blank";
+      body.append(c);
+    }
+    const cdn = el("div"); cdn.style.marginTop = "16px"; body.append(cdn);
+    featureUnavailable(cdn, "Edge network", "Global content delivery from edge locations.", "A CDN/edge provider and domain delegation. Not set up for this Codeskys server.");
   }));
   K.route("projects/:slug/docs", (a) => projectShell(a.slug, "docs", async (p, body) => {
     const card = el("div", "card");
