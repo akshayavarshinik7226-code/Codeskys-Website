@@ -216,8 +216,8 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 |---|---|---|---|---|
 | CLI (login, projects, deploy, env, domains, tokens) | IMPLEMENTED AND VERIFIED | cli/codeskys.py | test_cli | V4 commands (databases, storage, functions) not added |
 | Versioned API `/api/v1` + scoped tokens + OpenAPI | IMPLEMENTED AND VERIFIED (V2) | __init__.VersionPrefix, apidocs.py | test_cli, smoke | openapi.json lacks V4 routes |
-| Python SDK | NOT IMPLEMENTED | — | — | — |
-| JavaScript SDK | NOT IMPLEMENTED | — | — | — |
+| Python SDK | IMPLEMENTED AND VERIFIED | sdk/python/codeskys.py (projects, deploy/wait, env, pipelines, volumes, monitoring, usage) | test_sdks against a running local server | not published to PyPI/npm |
+| JavaScript SDK | IMPLEMENTED AND VERIFIED | sdk/js/codeskys.mjs (projects, deploy/wait, env, pipelines, volumes, monitoring, usage) | test_sdks against a running local server | not published to PyPI/npm |
 | API documentation | PARTIALLY IMPLEMENTED | apidocs.py (generated from the route table), docs/openapi.json regenerated 30 Nov: 176 paths / 201 operations incl. V4 | test_cli | request/response schemas per route |
 | Browser code editor + syntax highlighting | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
 | Browser file explorer + file/folder editing | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
@@ -361,16 +361,16 @@ See the generated block below; it counts rows by status.
 <!-- COUNTS -->
 | Status | Rows |
 |---|---|
-| IMPLEMENTED AND VERIFIED | 127 |
+| IMPLEMENTED AND VERIFIED | 129 |
 | IMPLEMENTED BUT NOT LIVE VERIFIED | 14 |
 | PARTIALLY IMPLEMENTED | 9 |
-| NOT IMPLEMENTED | 51 |
+| NOT IMPLEMENTED | 49 |
 | BLOCKED BY INFRASTRUCTURE | 4 |
 | BLOCKED BY EXTERNAL CONFIGURATION | 0 |
 | **Total** | **205** |
 
-* Implementation progress (implemented, verified or not, ÷ all rows): **141/205 = 69 %**; partially implemented rows (9) are not counted.
-* Verification progress (verified on this machine ÷ all rows): **127/205 = 62 %**. Production-verified: **0** rows (nothing released).
+* Implementation progress (implemented, verified or not, ÷ all rows): **143/205 = 70 %**; partially implemented rows (9) are not counted.
+* Verification progress (verified on this machine ÷ all rows): **129/205 = 63 %**. Production-verified: **0** rows (nothing released).
 * The rows cover the V4 brief's sections 2–18; they are not weighted by effort, so these are row counts, not a measure of how much of the 65-section specification's work is done.
 
 ## Test execution log — 30 Nov 2026
