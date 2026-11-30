@@ -80,13 +80,31 @@
         const r = await Api.post("/api/auth/register", { name, email, password: pass });
         if (r.verify) { showVerify(r.email || email, r.resend_after || 30, Math.round((r.expires_in || 600) / 60)); button.disabled = false; button.textContent = label; return; }
       } else {
-        await Api.post("/api/auth/login", { email, password: pass });
+        const r = await Api.post("/api/auth/login", { email, password: pass });
+        if (r && r.mfa_required) {        // two-step sign-in is on for this account (kova.mfa)
+          form.classList.add("hidden"); tabs.classList.add("hidden"); authSwitch.classList.add("hidden");
+          document.getElementById("mfa-form").classList.remove("hidden");
+          document.getElementById("mfa-code").focus();
+          button.disabled = false; button.textContent = label;
+          return;
+        }
       }
       window.location.assign("/");
     } catch (err) {
       error.textContent = err.message;
       button.disabled = false;
       button.textContent = label;
+    }
+  });
+
+  document.getElementById("mfa-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("mfa-btn"), out = document.getElementById("mfa-error");
+    btn.disabled = true; out.textContent = "";
+    try { await Api.post("/api/auth/login/mfa", { code: document.getElementById("mfa-code").value.trim() }); window.location.assign("/"); }
+    catch (err) {
+      out.textContent = err.message; btn.disabled = false;
+      if (err.status === 401) setTimeout(() => window.location.reload(), 1500);   // timed out: start again
     }
   });
 

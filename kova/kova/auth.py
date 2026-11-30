@@ -23,6 +23,12 @@ def current_user():
     if not uid:
         return None
     db = get_db()
+    if not g.get("token_uid"):
+        from . import mfa
+        if not mfa.check(db, uid):            # this browser's session was revoked (kova.mfa)
+            session.pop("uid", None)          # keep the CSRF token: the browser may sign in again right away
+            session.pop("sid", None)
+            return None
     row = db.execute("SELECT * FROM users WHERE id = ? AND is_active = 1", (uid,)).fetchone()
     # A paid plan ends at plan_expires_at (NULL = administrator-set or lifetime-by-admin, never expires).
     if row is not None and "plan_expires_at" in row.keys() and row["plan_expires_at"]             and row["plan_expires_at"] <= utcnow():
@@ -112,14 +118,27 @@ def login():
     if blocked:
         audit("login.browser_linked", actor_id=user["id"], ip=ip)
         return jsonify(error=blocked), 403
-    db.execute("UPDATE users SET failed_logins=0, locked_until=NULL, last_login_at=? WHERE id=?", (utcnow(), user["id"]))
+    db.execute("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=?", (user["id"],))
+    db.commit()
+    from . import mfa
+    if mfa.is_enabled(db, user["id"]):
+        mfa.begin_pending(user["id"])             # the session starts after the code (POST /api/auth/login/mfa)
+        audit("login.password_ok", actor_id=user["id"], ip=ip, detail="awaiting second step")
+        return jsonify(mfa_required=True, csrf=ensure_csrf())
+    return finish_login(db, user)
+
+
+def finish_login(db, user, detail=None):
+    from . import mfa
+    db.execute("UPDATE users SET last_login_at=? WHERE id=?", (utcnow(), user["id"]))
     db.commit()
     session.clear()  # prevent session fixation
     g.pop("kova_user", None)
     session["uid"] = user["id"]
     session.permanent = True                      # stay signed in (30 days by default), not just until the browser closes
+    mfa.start(db, user["id"])
     csrf = ensure_csrf()
-    audit("login.ok", actor_id=user["id"], ip=ip)
+    audit("login.ok", actor_id=user["id"], ip=request.remote_addr, detail=detail)
     return jsonify(user=public_user(user), csrf=csrf)
 
 
@@ -143,6 +162,8 @@ def _start_session(user_id):
     g.pop("kova_user", None)
     session["uid"] = user_id
     session.permanent = True
+    from . import mfa
+    mfa.start(db, user_id)
     browsers.bind(db, user)                       # this browser now belongs to the new account
     return user, ensure_csrf()
 
@@ -300,6 +321,8 @@ def logout():
     user = current_user()
     if user:
         audit("logout", actor_id=user["id"], ip=request.remote_addr)
+        from . import mfa
+        mfa.end_current(get_db())
     session.clear()
     g.pop("kova_user", None)
     return jsonify(ok=True, csrf=ensure_csrf())

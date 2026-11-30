@@ -49,8 +49,10 @@ def change_password():
     db = get_db()
     db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), user["id"]))
     db.commit()
-    audit("account.password_changed", actor_id=user["id"], ip=request.remote_addr)
-    return jsonify(ok=True)
+    from .mfa import revoke_others
+    signed_out = revoke_others(db, user["id"])          # other browsers must sign in with the new password
+    audit("account.password_changed", actor_id=user["id"], ip=request.remote_addr, detail=f"{signed_out} other sessions ended")
+    return jsonify(ok=True, other_sessions_ended=signed_out)
 
 
 # ---------------------------------------------------------------- tokens

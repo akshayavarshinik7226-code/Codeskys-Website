@@ -2948,6 +2948,7 @@
       [w1, w2].forEach((w) => w._reveal && w._reveal(false));
     });
     sec.card.id = "security";
+    const mfaCard = await securityExtrasCard();
 
     // tokens
     const tk = el("div", "card setting"); tk.id = "tokens";
@@ -2984,12 +2985,57 @@
     lt.onclick = () => { applyTheme("light"); lt.classList.add("on"); dk.classList.remove("on"); };
     themeSeg.append(dk, lt); apb.append(themeSeg); ap.append(apb);
 
-    main.append(acc.card, git, sec.card, tk, await teamsCard(), ap);
+    main.append(acc.card, git, sec.card, mfaCard, tk, await teamsCard(), ap);
     layout.append(nav, main);
     setView(view(head, layout));
     const target = params.s && document.getElementById(params.s);
     if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
   });
+  // Two-step sign-in and signed-in browsers (kova.mfa).
+  async function securityExtrasCard() {
+    const card = el("div", "card setting"); card.id = "two-step";
+    card.append(el("div", "card-head", "<div><h3>Two-step sign-in & devices</h3><p>Ask for a code from an authenticator app after your password, and see where you are signed in.</p></div>"));
+    const body = el("div", "card-pad stack"); card.append(body);
+    let st, ss;
+    try { [st, ss] = await Promise.all([Api.get("/api/account/mfa"), Api.get("/api/account/sessions")]); }
+    catch (e) { body.append(el("div", "muted", esc(e.message))); return card; }
+    const codesModal = (codes) => showSecret("Recovery codes", "Each code works once if you lose your phone. Store them somewhere safe — Codeskys won’t show them again.", codes.join("  "));
+    if (st.enabled) {
+      body.append(el("div", "row", "<div style='flex:1'><b>Two-step sign-in is on</b> <span class='muted small'>since " + esc(st.enabled_at.slice(0, 10)) + " · " + st.recovery_codes_left + " recovery codes left</span></div>"));
+      const row = el("div", "row");
+      row.append(K.btn("New recovery codes", { cls: "sm ghost", onClick: () => {
+        const b = el("div"); const f = inputField("Current code", "", "123456"); b.append(f.field);
+        confirmModal({ title: "New recovery codes", desc: "The old codes stop working.", body: b, confirmLabel: "Create", onConfirm: async () => { codesModal((await Api.post("/api/account/mfa/recovery-codes", { code: f.input.value.trim() })).recovery_codes); } });
+      } }), K.btn("Turn off", { cls: "sm danger-ghost", onClick: () => {
+        const b = el("div"); const pw = inputField("Password", ""); pw.input.type = "password"; const f = inputField("Code or recovery code", ""); b.append(pw.field, f.field);
+        confirmModal({ title: "Turn off two-step sign-in?", body: b, confirmLabel: "Turn off", danger: true, onConfirm: async () => { await Api.post("/api/account/mfa/disable", { password: pw.input.value, code: f.input.value.trim() }); toast("Two-step sign-in is off"); K.render(); } });
+      } }));
+      body.append(row);
+    } else {
+      body.append(K.btn("Set up two-step sign-in", { cls: "accent sm", icon: "lock", onClick: async () => {
+        let r;
+        try { r = await Api.post("/api/account/mfa/setup"); } catch (e) { toast(e.message, "error"); return; }
+        const b = el("div");
+        b.append(el("p", "", "Add this account in an authenticator app (for example Aegis, 2FAS, Google Authenticator or 1Password) by opening the link on your phone or typing the key."));
+        b.append(copyBox(r.secret));
+        const link = el("a", "link small", "Open in authenticator app"); link.href = r.otpauth_uri; b.append(link);
+        const f = inputField("Code from the app", "", "123456"); b.append(f.field);
+        confirmModal({ title: "Set up two-step sign-in", body: b, confirmLabel: "Turn on", onConfirm: async () => {
+          const out = await Api.post("/api/account/mfa/enable", { code: f.input.value.trim() });
+          K.render(); codesModal(out.recovery_codes);
+        } });
+      } }));
+    }
+    body.append(el("h4", "", "Signed-in browsers"));
+    ss.sessions.forEach((x) => {
+      const row = el("div", "row small", "<div style='flex:1;min-width:0'><div class='ellipsis'>" + esc(x.user_agent || "Unknown browser") + "</div><span class='muted'>" + esc(x.ip) + " · last active " + esc(timeAgo(x.last_seen_at)) + "</span></div>");
+      if (x.current) row.append(el("span", "badge accent", "This browser"));
+      else row.append(K.btn("Sign out", { cls: "sm ghost", onClick: async () => { await Api.del("/api/account/sessions/" + x.id); toast("Signed out"); K.render(); } }));
+      body.append(row);
+    });
+    if (ss.sessions.length > 1) body.append(K.btn("Sign out all other browsers", { cls: "sm danger-ghost", onClick: async () => { const r = await Api.post("/api/account/sessions/revoke-others"); toast(r.revoked + " signed out"); K.render(); } }));
+    return card;
+  }
   // Teams (kova.teams): invitations waiting for this account, teams, members and invitations.
   async function teamsCard() {
     const card = el("div", "card setting"); card.id = "teams";

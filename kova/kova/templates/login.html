@@ -67,6 +67,16 @@
         <p class="auth-switch"><span id="resend-note">Didn't get it?</span> <button type="button" id="resend-btn">Resend code</button></p>
         <p class="auth-switch"><button type="button" id="verify-back">Use a different email</button></p>
       </form>
+      <form id="mfa-form" class="hidden" novalidate>
+        <h2>Two-step sign-in</h2>
+        <p class="sub">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+        <div class="field">
+          <label for="mfa-code">Code</label>
+          <input class="input otp-input" id="mfa-code" name="mfa-code" type="text" autocomplete="one-time-code" maxlength="11" required>
+        </div>
+        <p id="mfa-error" class="form-error" role="alert" aria-live="polite"></p>
+        <button class="btn accent lg block" type="submit" id="mfa-btn">Sign in</button>
+      </form>
       <p class="auth-switch" id="auth-switch">New to Codeskys? <button type="button" id="switch-register">Create an account</button></p>
       <div class="fine">
         <svg class="i sm" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>

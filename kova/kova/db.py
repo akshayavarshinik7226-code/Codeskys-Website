@@ -712,6 +712,21 @@ MIGRATIONS = [
     );
     ALTER TABLE projects ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL;
     """,
+    # 21: server-side session records and two-step sign-in (kova.mfa). Additive only.
+    """
+    CREATE TABLE user_sessions (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '',
+        user_agent TEXT NOT NULL DEFAULT '', revoked_at TEXT
+    );
+    CREATE INDEX idx_user_sessions_user ON user_sessions(user_id, revoked_at);
+    CREATE TABLE user_mfa (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        secret_enc TEXT NOT NULL, created_at TEXT NOT NULL, enabled_at TEXT, last_step INTEGER,
+        recovery_hashes TEXT NOT NULL DEFAULT '[]'
+    );
+    """,
 ]
 
 
