@@ -30,11 +30,24 @@ boundary listed as "verified". Nothing here has been penetration-tested or check
 | 21 | Uptime probes | DNS rebinding: the probe resolved twice → it now connects to the checked address (`outhooks.request_pinned`) | test_probe_connects_to_the_checked_address_only |
 | 20 | Billing enforcement | Limits refuse with a visible reason; nothing fails silently; bandwidth is never cut off | test_entitlements |
 
+## Added 30 Nov (afternoon)
+
+| # | Area | Control | Evidence |
+|---|---|---|---|
+| 22 | Pipelines | Commands only on the host runner: container as nobody, cap-drop ALL, read-only root, memory/CPU/pids limits, `--pull never` (operator-pulled images only), image names validated, tar entries escaping the workspace dropped (absolute, `..`, backslash, drive letters — a Windows-only escape was found and fixed), secrets masked in logs, fork pull requests never run | test_pipelines (real Docker) |
+| 23 | Pipelines | Production deploy approval needs a project admin; viewers cannot start, approve or download artifacts | test_pipelines |
+| 24 | AI gateway | Off by default; `/api/ai/v1` accepts only hashed project keys (no session → no CSRF exposure); provider keys encrypted and never returned; logs in prompts redacted with the project's secrets; source code only when pasted into a request; token, key, provider and platform spending limits | test_aigateway |
+| 25 | Volumes | Named volumes only (no host paths), mount paths limited to data folders, deletion protected + typed name, host agent removes only listed `csv-*` volumes not used by any container and acts only on an explicit `ok: true` list | test_volumes |
+| 26 | Dashboard | Secret dialogs (recovery codes, temporary passwords, rotated keys) closed immediately after opening — the old key was already revoked when the new secret vanished | browser_v4.py; fixed in `confirmModal` |
+| 27 | Billing | Build-minute enforcement off (report-only) by default; impact report before enforcing | test_entitlements |
+
 ## Residual risks (not fixed)
 
 | Risk | Severity | Why open / what is needed |
 |---|---|---|
-| No dependency / image / secret-history scanning in builds | Medium | Trivy + Syft on the build server (BLOCKED BY INFRASTRUCTURE) |
+| No dependency / image / secret-history scanning in builds | Medium | Trivy + Syft on the build server (BLOCKED BY INFRASTRUCTURE); pipelines can run `npm audit` / `pip-audit` scan stages today |
+| Pipeline network | Medium | jobs with network can reach the host unless the README's firewall rule is installed on the VPS |
+| Volume size is a measured quota, not a hard limit | Low | XFS project quotas on the VPS |
 | No gVisor / seccomp profile for customer containers | Medium | runtime choice on the VPS |
 | No egress filtering for customer apps | Medium | firewall policy on the VPS |
 | Temporary passwords from bulk import are shown once to the institution admin | Low (by design) | a set-password email flow would be better |

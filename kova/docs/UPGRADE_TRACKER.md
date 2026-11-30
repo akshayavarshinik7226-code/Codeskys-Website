@@ -15,17 +15,17 @@ IMPLEMENTED · NOT IMPLEMENTED · BLOCKED BY INFRASTRUCTURE · BLOCKED BY EXTERN
 
 ## Continuation point (read first)
 
-**Next task, exactly:** §9 CI/CD — a documented `codeskys.yml` (stages: install, test, build, scan,
-deploy; variables; secrets by reference; approval gate) parsed and validated by a new `kova/pipelines.py`,
-with stages run **inside the existing build path** (Coolify build or the function-runner style isolated
-container), never in the website process. Then §12 AI gateway (disabled until a provider is
-configured; OpenAI-compatible local endpoint first), then §10 Python/JS SDKs generated from
-`docs/openapi.json` (V4 routes are in it since 30 Nov; add request/response schemas).
+**Next task, exactly:** §7 advanced deployment strategies on the Coolify path — health-checked
+replacement (keep the current app until the new one passes), then blue-green as two Coolify apps behind
+one Traefik router with a capacity check (`sysmetrics`) before creating the second slot. This needs a
+staging Coolify; locally only the decision logic can be tested. In parallel (no infrastructure):
+Python/JS SDKs from `docs/openapi.json`, CLI commands for pipelines/volumes/AI, a test for the GitHub
+`pull_request` webhook path, and Redis-backed queues for apps.
 
-Owner-gated, in order: visual browser check of every new screen (Chrome extension was not connected in
-V3/V4) → staging image of this branch → migrations 14–24 on a **copy** of production `kova.db` →
-website + gateway release (the gateway carries the V3 build-context fix). Infrastructure steps that need
-approval are listed in `REMAINING_REQUIREMENTS.md`.
+Owner-gated, in order: staging image of this branch → migrations 14–27 on a **copy** of production
+`kova.db` → `python manage.py build-minutes-impact --db <copy>` → website + gateway release. Host services
+(pipeline runner, volume agent, metrics collector, backups, AI provider) are each optional and separately
+approved; see `REMAINING_REQUIREMENTS.md`.
 
 ## Session log
 
@@ -42,6 +42,12 @@ approval are listed in `REMAINING_REQUIREMENTS.md`.
 | 30 Nov | `f01cfed` | Institutions, cohorts, assignments, verified submissions (23) |
 | 30 Nov | `0a71593` | Build-minute + concurrency enforcement, alerts, overrides (24) |
 | 30 Nov | `6e7660a` | Platform DR: encrypted verified backup + tested restore |
+| 30 Nov (pm) | `ed63319` | Build minutes report-only by default, grace, existing-account policy, impact report |
+| 30 Nov (pm) | `bc07a0d` | CI/CD pipelines + isolated runner (25) |
+| 30 Nov (pm) | `2c0d68c` | Optional AI gateway + assistance (26) |
+| 30 Nov (pm) | `b002f2f` | Browser E2E (Chrome) of V4 screens; secret dialogs bug fixed |
+| 30 Nov (pm) | `6e7d2f8` | Garage re-verified + lifecycle rules; confirm-dialog root fix |
+| 30 Nov (pm) | `1255a4c` | Persistent volumes + host agent (27) |
 
 ## Requirement matrix
 
@@ -69,25 +75,25 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Encrypted backup, verify-by-restore, retention (all engines) | IMPLEMENTED AND VERIFIED | infra/dbservice/backup.py | test_dbbackup (real containers, 29 Nov) | — |
 | Scheduled backups (systemd timer) | IMPLEMENTED BUT NOT LIVE VERIFIED | codeskys-dbbackup.timer | scheduled mode tested; timer never installed | owner: install on VPS |
 | Private networking apps → databases | BLOCKED BY INFRASTRUCTURE | infra/dbservice/README §3 | mechanism verified locally (29 Nov) | VPS firewall rule + bridge port (owner) |
-| SQLite persistent storage for apps | NOT IMPLEMENTED | — | — | needs persistent volumes (§3) |
-| Database dashboard card | IMPLEMENTED BUT NOT LIVE VERIFIED | static/js/app.js databasesCard | node --check only | browser check |
+| SQLite persistent storage for apps | IMPLEMENTED BUT NOT LIVE VERIFIED | kova/volumes.py (a volume at e.g. /data) | test_volumes.RealDocker (docker compose down/up keeps the file) | a Coolify run |
+| Database dashboard card | IMPLEMENTED AND VERIFIED | app.js databasesCard | tests/e2e/browser_v4.py (rendered, unconfigured state) | create/rotate flow not clicked in a browser |
 
 ### §3 Storage
 
 | Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
 |---|---|---|---|---|
-| S3-compatible object storage (Garage), private buckets, key per bucket | IMPLEMENTED AND VERIFIED | kova/objectstore.py | test_objectstore RealGarage (29 Nov; not re-run 30 Nov) | Garage not on VPS |
+| S3-compatible object storage (Garage), private buckets, key per bucket | IMPLEMENTED AND VERIFIED | kova/objectstore.py | test_objectstore RealGarage vs Garage 1.0.1, re-run 30 Nov: 10 passed | Garage not on VPS |
 | Cross-tenant bucket isolation | IMPLEMENTED AND VERIFIED | objectstore.py | RealGarage.test_isolation… (29 Nov) | — |
 | Signed temporary URLs | IMPLEMENTED AND VERIFIED | objectstore.py | AWS SigV4 test vector + RealGarage | — |
 | Multipart uploads | IMPLEMENTED AND VERIFIED | objectstore.py | RealGarage (boto3) | — |
 | Bucket quota + usage monitoring | IMPLEMENTED AND VERIFIED | objectstore.py | RealGarage | — |
 | Storage API + dashboard file browser | IMPLEMENTED BUT NOT LIVE VERIFIED | objectstore.py, app.js storageCard | API tests; no browser | browser check |
-| Object lifecycle rules | NOT IMPLEMENTED | — | — | Garage has no lifecycle API in v1.0 |
+| Object lifecycle rules (expiry, abort multipart, prefix) | IMPLEMENTED AND VERIFIED | objectstore.set_lifecycle | RealGarage.test_lifecycle_rules_are_stored_by_garage (set, read back, remove) | expiry itself not observed (days) |
 | Bucket backups | NOT IMPLEMENTED | — | — | off-site S3 target (owner) |
-| Persistent application volumes (provision, attach, keep across redeploys) | NOT IMPLEMENTED | — | — | Coolify volume API wiring + VPS disk quota |
-| Volume quotas | NOT IMPLEMENTED | — | — | persistent volumes first |
-| Volume snapshots | NOT IMPLEMENTED | — | — | persistent volumes first |
-| Volume backup + restore | NOT IMPLEMENTED | — | — | persistent volumes first |
+| Persistent application volumes (create, attach, keep across redeploys) | IMPLEMENTED BUT NOT LIVE VERIFIED | kova/volumes.py, composegen.with_volumes, engine | test_volumes (API, compose validation, real docker compose down/up) | a Coolify deployment |
+| Volume quotas | PARTIALLY IMPLEMENTED | volumes.py limits + measured size, alerts | test_volumes | hard limit needs XFS quotas on the VPS |
+| Volume snapshots | PARTIALLY IMPLEMENTED | agent backup is the snapshot | test_volumes.RealDocker | no copy-on-write snapshots on the local driver |
+| Volume backup + restore | IMPLEMENTED AND VERIFIED | infra/volumes/agent.py | test_volumes.RealDocker (encrypted, in-use and non-empty refused) | — |
 | Apps reach storage | BLOCKED BY INFRASTRUCTURE | infra/storage | — | firewall rule tcp 3900 (owner) |
 
 ### §4 Functions and background processing
@@ -179,7 +185,7 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | HTTP requests, 4xx/5xx, bytes (sites + functions served by Codeskys) | IMPLEMENTED AND VERIFIED | monitor.count_request | test_traffic_is_counted_per_hour | container apps behind the proxy: needs proxy logs |
 | Response times (probe latency p50/p95) | IMPLEMENTED AND VERIFIED | monitor.project_monitoring | test_monitor | — |
 | Build performance | IMPLEMENTED AND VERIFIED | monitor.project_monitoring builds | test_monitor | — |
-| Historical charts + retention setting | IMPLEMENTED BUT NOT LIVE VERIFIED | app.js monitoringCard; KOVA_METRICS_KEEP_DAYS | retention tested; charts not browser-checked | browser check |
+| Historical charts + retention setting | IMPLEMENTED AND VERIFIED | app.js monitoringCard | tests/e2e/browser_v4.py (rendered with data) | — |
 | Website analytics (visitors, referrers) | NOT IMPLEMENTED | — | — | — |
 
 ### §9 CI/CD and registry
@@ -187,17 +193,20 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
 |---|---|---|---|---|
 | Git-triggered + manual deploys (single build stage) | IMPLEMENTED AND VERIFIED (pre) | webhooks.py | test_providers | — |
-| Pipeline config file `codeskys.yml` | NOT IMPLEMENTED | — | — | **next task** |
-| Build / test / deploy stages | NOT IMPLEMENTED | — | — | — |
-| Pipeline approval gates | NOT IMPLEMENTED | — | — | — |
-| Scheduled pipelines | NOT IMPLEMENTED | — | — | — |
-| Pipeline secrets + variables | NOT IMPLEMENTED | — | — | — |
-| Pipeline logs, retries, cancellation | NOT IMPLEMENTED | — | — | — |
-| GitHub Actions integration | NOT IMPLEMENTED | — | — | — |
+| Pipeline config file `codeskys.yml` + validation + examples | IMPLEMENTED AND VERIFIED | kova/pipelines.py, docs/PIPELINES.md, docs/pipelines/*.yml | test_pipelines.Validation | — |
+| Build / test / scan / deploy stages, job DAG, parallel jobs | IMPLEMENTED AND VERIFIED | pipelines.schedule/run_job, infra/pipelines/runner.py | test_pipelines.RealPipelines (real Docker) | runner not on VPS |
+| Pipeline approval gates (production needs project admin) | IMPLEMENTED AND VERIFIED | pipelines.approve | test_full_run…approval | — |
+| Scheduled pipelines | IMPLEMENTED AND VERIFIED | pipelines.sweep | test_schedule_push_trigger_and_authorization | — |
+| Pipeline secrets + variables (masked in logs) | IMPLEMENTED AND VERIFIED | pipelines._secrets, runner._mask | test_full_run… (token=***) | — |
+| Pipeline logs, history, retries, timeouts, cancellation | IMPLEMENTED AND VERIFIED | pipelines.py, runner.py | test_failure…retry, test_timeout_and_isolation, test_cancel_a_running_job | — |
+| Git-push and pull-request triggered pipelines | PARTIALLY IMPLEMENTED | webhooks._trigger → pipelines.on_push; _github_pull_request | on_push tested; the GitHub pull_request webhook handler has no automated test | a test + a real GitHub delivery |
+| GitHub / GitLab commit status reporting | IMPLEMENTED BUT NOT LIVE VERIFIED | pipelines.report_status | called at each state (STATUS hook in tests) | a real repository with a linked account |
+| GitHub Actions integration (trigger/consume Actions) | NOT IMPLEMENTED | — | — | — |
 | GitLab CI integration | NOT IMPLEMENTED | — | — | — |
 | Image vulnerability scanning | NOT IMPLEMENTED | — | — | Trivy on the build server |
 | Software bill of materials | NOT IMPLEMENTED | — | — | Syft on the build server |
-| Build artifact management | NOT IMPLEMENTED | — | — | — |
+| Build artifact management (retention, download) | IMPLEMENTED AND VERIFIED | pipelines._store_artifacts, sweep | test_full_run… (download and read dist/out.txt) | — |
+| Dependency caching for pipelines | IMPLEMENTED AND VERIFIED | runner cache volume per project | test_full_run… (/cache shared between jobs) | — |
 | Private container registry | NOT IMPLEMENTED | — | — | — |
 | Image versioning + retention | NOT IMPLEMENTED | — | — | — |
 
@@ -236,21 +245,23 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | OAuth sign-in (GitHub) | IMPLEMENTED AND VERIFIED | providers.py (pre) | test_github_app_login | — |
 | OpenID Connect sign-in | NOT IMPLEMENTED | — | — | an OIDC provider (external) |
 | Enterprise SSO (SAML) readiness | NOT IMPLEMENTED | — | — | — |
-| Teams / People UI | IMPLEMENTED BUT NOT LIVE VERIFIED | app.js peopleCard, teamsCard | node --check | browser check |
+| Teams / People UI | IMPLEMENTED AND VERIFIED | app.js peopleCard, teamsCard | tests/e2e/browser_v4.py (team created in Chrome) | — |
 
 ### §12 AI
 
 | Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
 |---|---|---|---|---|
-| AI deployment troubleshooting | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| AI code explanation | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| Build configuration assistance | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| Architecture recommendations | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| AI gateway: provider configuration + model selection | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| AI API key management | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| AI request routing + provider fallback | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| AI usage metering | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
-| Local model integration | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| AI deployment troubleshooting | IMPLEMENTED BUT NOT LIVE VERIFIED | aigateway.assist explain_failure + rule-based fallback | test_aigateway (local OpenAI-compatible server; redaction checked) | no real model configured |
+| AI code explanation | IMPLEMENTED BUT NOT LIVE VERIFIED | aigateway.assist code_explain | same mechanism | no real model configured |
+| Build configuration assistance | IMPLEMENTED BUT NOT LIVE VERIFIED | aigateway.assist build_commands / env_vars | same mechanism | no real model configured |
+| Architecture recommendations | IMPLEMENTED BUT NOT LIVE VERIFIED | aigateway.assist architecture | same mechanism | no real model configured |
+| AI gateway: provider configuration + model selection | IMPLEMENTED AND VERIFIED | aigateway admin API, /api/ai/v1/models | test_aigateway (two real local HTTP providers) | — |
+| AI API key management | IMPLEMENTED AND VERIFIED | ai_keys (hashed, revocable, own limits) | test_keys_limits_and_budget | — |
+| AI request routing + provider fallback | IMPLEMENTED AND VERIFIED | aigateway.complete | test_fallback_metering_and_encrypted_key | — |
+| AI usage metering | IMPLEMENTED AND VERIFIED | ai_usage | test_fallback…, test_streaming_is_proxied_and_metered | — |
+| Local model integration | IMPLEMENTED BUT NOT LIVE VERIFIED | any OpenAI-compatible URL (Ollama, llama.cpp) | local stub server only | an Ollama run |
+| AI streaming responses | IMPLEMENTED AND VERIFIED | aigateway._stream | test_streaming_is_proxied_and_metered | — |
+| AI spending limits (platform + provider) and token limits | IMPLEMENTED AND VERIFIED | aigateway._check_limits | test_keys_limits_and_budget | — |
 
 ### §13 Students and institutions
 
@@ -263,7 +274,7 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Automated verification (owner, live, URL answers, commit, Git, on time) | IMPLEMENTED AND VERIFIED | institutions.verify | real HTTP probe in test | — |
 | Reviewer / mentor read-only access to submitted projects | IMPLEMENTED AND VERIFIED | teams.project_role | test_submission_is_verified… | — |
 | Reviews, grades, completion records, CSV report (formula-safe) | IMPLEMENTED AND VERIFIED | institutions.py | test_report_escapes_spreadsheet_formulas | — |
-| Learning UI | IMPLEMENTED BUT NOT LIVE VERIFIED | app.js #/learning | node --check | browser check |
+| Learning UI | IMPLEMENTED AND VERIFIED | app.js #/learning | tests/e2e/browser_v4.py (CSV import in Chrome, passwords shown) | — |
 | 20,000 registered students, realistic concurrency | NOT IMPLEMENTED (not measured) | indexes on membership tables | — | staging load test |
 
 ### §14 Billing and entitlements
@@ -272,6 +283,8 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 |---|---|---|---|---|
 | Existing payments (Razorpay, UPI) and prices unchanged | IMPLEMENTED AND VERIFIED | billing.py, upi.py untouched | test_billing, test_upi re-run 30 Nov | — |
 | Build-minute enforcement with visible reason + notification | IMPLEMENTED AND VERIFIED | entitlements.ensure_build_minutes | test_used_build_minutes… | — |
+| Build minutes report-only default, grace, existing-account policy, per-plan allowances | IMPLEMENTED AND VERIFIED | entitlements.enforcement | test_entitlements | — |
+| Build-minute impact report (read-only, for a sanitized DB copy) | IMPLEMENTED AND VERIFIED | entitlements.impact_report, manage.py build-minutes-impact | test_grace_existing… | run on a production copy (owner) |
 | Concurrent builds | IMPLEMENTED AND VERIFIED | entitlements.admit | test_concurrent_builds_wait_for_a_slot | — |
 | Usage alerts 80 % / 100 % | IMPLEMENTED AND VERIFIED | entitlements.check_alerts | test_alerts_at_80_and_100_percent_once | — |
 | Admin overrides | IMPLEMENTED AND VERIFIED | entitlements admin API, app.js editLimits | test_admin_overrides | browser check |
@@ -281,7 +294,7 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | CPU / RAM / disk limits per plan | PARTIALLY IMPLEMENTED | limits_memory / limits_cpus per project (pre) | test_composegen | disk quotas |
 | Preview deployment limits | NOT IMPLEMENTED | — | — | — |
 | Custom domain limits | NOT IMPLEMENTED | — | — | — |
-| AI usage limits | NOT IMPLEMENTED | — | — | — |
+| AI usage limits | IMPLEMENTED AND VERIFIED | aigateway per-plan tokens | test_keys_limits_and_budget | — |
 
 ### §15 Infrastructure and resource optimisation
 
@@ -307,10 +320,13 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Form uploads: allow-list, caps, attachment-only download, no mail relay | IMPLEMENTED AND VERIFIED | forms.py | test_form_files | — |
 | CSV formula injection in reports | IMPLEMENTED AND VERIFIED | institutions.cohort_report | test_report_escapes… | — |
 | Uptime probes pinned to the checked address (no DNS rebinding) | IMPLEMENTED AND VERIFIED | monitor.probe_url, outhooks.request_pinned | test_probe_connects_to_the_checked_address_only | — |
+| Pipeline isolation (nobody, no caps, read-only root, limits, no escaping tar paths) | IMPLEMENTED AND VERIFIED | infra/pipelines/runner.py | test_timeout_and_isolation, test_runner_drops_escaping_paths | — |
+| AI gateway: keys only (no session/CSRF path), secrets redacted from prompts | IMPLEMENTED AND VERIFIED | aigateway._key_auth, _context | test_aigateway | — |
+| Volumes: data folders only, named volumes only, guarded removal | IMPLEMENTED AND VERIFIED | volumes.py, agent.py | test_volumes | — |
 | Dependency scanning | NOT IMPLEMENTED | — | — | — |
 | Container image scanning | NOT IMPLEMENTED | — | — | — |
 | Secret scanning of repositories | PARTIALLY IMPLEMENTED | buildpolicy.py (pre-deploy secrets check) | test_buildpolicy | full-history scan |
-| Full list | see `SECURITY_AUDIT.md` | | | |
+| Full list | see `SECURITY_AUDIT_V4.md` | | | |
 
 ### §17 Status and disaster recovery
 
@@ -322,13 +338,21 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Restoration workflow + recovery test (fresh site boots, secret decrypts) | IMPLEMENTED AND VERIFIED | backup.py restore; docs/DISASTER_RECOVERY.md | test_backup_verify_and_restore_into_a_working_site | production drill not run |
 | Managed database backups | IMPLEMENTED AND VERIFIED | infra/dbservice/backup.py | test_dbbackup | — |
 | Object storage backups | NOT IMPLEMENTED | — | — | off-site S3 target |
-| Persistent volume backups | NOT IMPLEMENTED | — | — | volumes first |
+| Persistent volume backups | IMPLEMENTED AND VERIFIED | infra/volumes/agent.py | test_volumes.RealDocker | — |
 
 ### §18 Dashboards
 
-All V4 screens (Monitoring card, Status & incidents tab, People & access, Teams, Two-step & devices,
-Edge cache page, form files, Learning, Plan limits) are **IMPLEMENTED BUT NOT LIVE VERIFIED**: their APIs
-are tested, the JavaScript passes `node --check`, and no browser has rendered them.
+30 Nov: `tests/e2e/browser_v4.py` rendered 14 dashboard screens + `/status` in Chrome (student, viewer,
+institution admin, platform admin): no JavaScript or API errors, expected content, and real interactions
+(team creation, TOTP enrolment, CSV import, pipeline validation, limits dialog) — **15/15 pass**. It found
+and fixed a real bug: secrets opened from a confirm dialog (recovery codes, temporary passwords, rotated
+storage/database keys) closed immediately. Phone width: the dashboard header overflows by 64 px on every
+page and the Settings sub-navigation by ~530 px — both pre-existing, not changed (UX rule), reported.
+
+**Denominator change (30 Nov pm): 195 → 205 rows.** No row was removed. Added: dependency caching,
+AI streaming, AI spending limits, two build-minute policy rows, three security rows (pipelines, AI keys,
+volumes); one row (GitHub Actions) became three (push/PR triggers, commit status, Actions). Earlier
+baseline: 109/195 implemented, 99/195 verified.
 
 ## Progress (computed from the tables above by `python docs/count_tracker.py docs/UPGRADE_TRACKER.md`, not estimated)
 
@@ -337,21 +361,21 @@ See the generated block below; it counts rows by status.
 <!-- COUNTS -->
 | Status | Rows |
 |---|---|
-| IMPLEMENTED AND VERIFIED | 99 |
-| IMPLEMENTED BUT NOT LIVE VERIFIED | 10 |
-| PARTIALLY IMPLEMENTED | 7 |
-| NOT IMPLEMENTED | 75 |
+| IMPLEMENTED AND VERIFIED | 126 |
+| IMPLEMENTED BUT NOT LIVE VERIFIED | 14 |
+| PARTIALLY IMPLEMENTED | 10 |
+| NOT IMPLEMENTED | 51 |
 | BLOCKED BY INFRASTRUCTURE | 4 |
 | BLOCKED BY EXTERNAL CONFIGURATION | 0 |
-| **Total** | **195** |
+| **Total** | **205** |
 
-* Implementation progress (implemented, verified or not, ÷ all rows): **109/195 = 56 %**; partially implemented rows (7) are not counted.
-* Verification progress (verified on this machine ÷ all rows): **99/195 = 51 %**. Production-verified: **0** rows (nothing released).
+* Implementation progress (implemented, verified or not, ÷ all rows): **140/205 = 68 %**; partially implemented rows (10) are not counted.
+* Verification progress (verified on this machine ÷ all rows): **126/205 = 61 %**. Production-verified: **0** rows (nothing released).
 * The rows cover the V4 brief's sections 2–18; they are not weighted by effort, so these are row counts, not a measure of how much of the 65-section specification's work is done.
 
 ## Test execution log — 30 Nov 2026
 
-See `TEST_RESULTS.md`.
+See `TEST_RESULTS_V4.md`.
 
 ## User-visible differences introduced in V4 (owner UX rule: additive only)
 

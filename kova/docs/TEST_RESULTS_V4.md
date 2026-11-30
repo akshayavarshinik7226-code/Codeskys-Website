@@ -60,3 +60,31 @@ they were run separately below, except Garage.
 * Controlled staging load test (20,000 registered students).
 * Migration test on a copy of the production database.
 * Any production backup or restore drill.
+
+---
+
+# Session 30 Nov 2026 (afternoon) — pipelines, AI gateway, volumes, browser verification
+
+## Full suite
+
+FULL_SUITE_PM
+
+## New and re-run real-infrastructure tests
+
+| Target | Test | Result |
+|---|---|---|
+| Pipeline runner (`infra/pipelines/runner.py`) on Docker Desktop, python:3.12-alpine | tests/test_pipelines.py | **10 passed** (DAG, secrets masked, cache, artifacts, approval → deployment, retry, timeout, cancel of a running container, isolation: uid 65534 / CapEff 0 / read-only root / no network, schedule, push trigger, authz, documented examples valid) |
+| Two real local OpenAI-compatible HTTP servers (one failing) | tests/test_aigateway.py | **5 passed** (off by default, fallback, metering incl. cost, streaming, limits, budget, key revocation, encrypted provider key, secrets redacted from prompts) |
+| Garage 1.0.1 (throwaway container) | tests/test_objectstore.py with KOVA_TEST_GARAGE_* | **10 passed**, twice (incl. new lifecycle test); a 1 s signed-URL validity in the test was too tight on a loaded machine (now 3 s) |
+| Docker named volumes + `docker compose` | tests/test_volumes.py | **6 passed** (data survives compose down/up; agent backup/verify/restore; restore refused while in use; sync removes only listed unused volumes) |
+| Chrome via Playwright 1.48 (`channel=chrome`) | tests/e2e/browser_v4.py | **15/15 screens** (see tracker §18); found and fixed the secret-dialog bug |
+| Build minutes modes | tests/test_entitlements.py | 7 passed |
+
+## Not executed (reported separately, as required)
+
+* Framework deployment harness (tests/e2e/framework_builds.py) — see the line below if it ran.
+* Any staging or production run; migrations on a production copy; load tests.
+* GitHub pull_request webhook → pipeline (no automated test); real GitHub/GitLab commit statuses.
+* A real AI model (no provider configured; the gateway was tested against local stub servers).
+* Coolify deployments with volumes (persistence verified with docker compose locally).
+* Managed database tests were not re-run this afternoon (last: 30 Nov morning, all engines passed).

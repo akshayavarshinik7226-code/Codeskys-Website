@@ -8,7 +8,7 @@ listed at the end of `UPGRADE_TRACKER.md`).
 
 * Code: V3 (V2 merge + fixes) and V4 (databases, storage, functions, monitoring, teams, MFA, site
   performance, forms, institutions, entitlements, platform DR) — `git diff ede5fef..HEAD` is 63 files.
-* Database: migrations **14 → 24** (production is at 13). All are additive (new tables / new columns
+* Database: migrations **14 → 27** (production is at 13). 25 pipelines, 26 AI gateway, 27 volumes — all additive. All are additive (new tables / new columns
   with defaults). Migration 18 rebuilds `managed_databases` to widen a CHECK; that table is created by
   migration 15, so it does not exist in production yet. `tests/test_migration_v14.py` upgrades a schema-13 database.
 * Python dependencies added to `requirements.txt`: `psycopg[binary]`, `PyMySQL`, `redis`, `pymongo`
@@ -16,7 +16,11 @@ listed at the end of `UPGRADE_TRACKER.md`).
 * New optional environment variables (all off / safe by default): `KOVA_DBSERVICE_*`, `KOVA_STORAGE_*`,
   `KOVA_FUNCTIONS_RUNNER_URL`/`_TOKEN`/`_LOG_DAYS`, `KOVA_MONITOR_INTERVAL` (300), `KOVA_STATUS_INTERVAL`
   (120), `KOVA_METRICS_INGEST_TOKEN` (empty = ingestion refused), `KOVA_METRICS_KEEP_DAYS` (90),
-  `KOVA_SITE_CACHE_DIR` (instance/site-cache).
+  `KOVA_SITE_CACHE_DIR` (instance/site-cache), `KOVA_BUILD_MINUTES_*` (report-only by default),
+  `KOVA_PIPELINES_RUNNER_URL`/`_TOKEN`, `KOVA_PIPELINE_IMAGES`/`_PARALLEL`/`_ARTIFACT_DAYS`/`_RUN_TIMEOUT`,
+  `KOVA_AI_GATEWAY` (0), `KOVA_AI_TIMEOUT`, `KOVA_AI_MONTHLY_BUDGET_USD`, `KOVA_AI_TOKENS_<PLAN>`.
+* New optional host services: `infra/pipelines` (runner + firewall rule), `infra/volumes` (agent),
+  plus the earlier `infra/metrics`, `infra/platform`, `infra/dbservice`, `infra/storage`, `infra/functions`.
 * Behaviour changes visible without any new configuration: uptime probes of live deployments every
   5 min (outbound GETs from the website), the `/status` page, compression on uploaded sites, build-minute
   measurement and alerts (report-only by default; see step 3),
@@ -35,7 +39,7 @@ listed at the end of `UPGRADE_TRACKER.md`).
    (`KOVA_BUILD_MINUTES_GRACE_PCT`, 10 %), and accounts older than `KOVA_BUILD_MINUTES_ENFORCE_FROM` stay
    report-only for `KOVA_BUILD_MINUTES_EXISTING_GRACE_DAYS` (30). Allowances per plan:
    `KOVA_BUILD_MINUTES_HOBBY` / `_PRO` / `_TEAM` / `_PREMIUM`.
-4. Run `python -m pytest -q` on the release commit (expect the `TEST_RESULTS.md` numbers).
+4. Run `python -m pytest -q` on the release commit (expect the `TEST_RESULTS_V4.md` numbers).
 5. Take a platform backup (`infra/platform/backup.py backup`, or at least the `.backup` copy above) and
    note the current website image tag for rollback (as in previous releases: `/root/pre-<name>/rollback.sh`).
 
