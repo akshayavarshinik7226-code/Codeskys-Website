@@ -146,6 +146,8 @@ def ensure_can_deploy(db, project):
     st = state(db, project)
     if st["blocked"]:
         raise PlanBlocked(st["reason"])
+    from .entitlements import ensure_build_minutes
+    ensure_build_minutes(db, _owner(db, project))
 
 
 def ensure_can_create(db, user):

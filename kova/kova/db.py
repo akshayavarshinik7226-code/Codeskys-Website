@@ -786,6 +786,14 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_assignment_submissions_project ON assignment_submissions(project_id);
     """,
+    # 24: per-person plan limit overrides set by administrators (kova.entitlements). Additive only.
+    """
+    CREATE TABLE plan_overrides (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        limits_json TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '',
+        set_by INTEGER REFERENCES users(id) ON DELETE SET NULL, set_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

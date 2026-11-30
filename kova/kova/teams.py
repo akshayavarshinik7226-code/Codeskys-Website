@@ -86,6 +86,10 @@ def _member_limit(db, owner_id) -> int:
         return 0
     if plans.is_admin(owner):
         return 10 ** 6
+    from .entitlements import overrides
+    custom = overrides(db, owner_id).get("team_members")
+    if custom is not None:
+        return custom
     return MEMBER_LIMIT_PAID if plans.is_paid(db, owner) else MEMBER_LIMIT_FREE
 
 

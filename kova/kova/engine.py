@@ -324,6 +324,10 @@ def _finish(conn, dep, project, status, url=None, error=None):
         if expires:
             fields["expires_at"] = expires
     _set(conn, dep["id"], **fields)
+    from .entitlements import check_alerts
+    owner = conn.execute("SELECT * FROM users WHERE id = ?", (project["owner_id"],)).fetchone()
+    if owner is not None:
+        check_alerts(conn, owner)               # 80 % / 100 % of build minutes and bandwidth
     if status == "ready" and dep["target"] == "production":
         # A live app passed its health check just now: the "stopped" a failed or cancelled earlier
         # deployment left behind must not stay on the dashboard (Refresh reads Coolify's exact state).
@@ -540,6 +544,9 @@ def run_deployment(conn, app_config, payload, beat):
     if _cancel_requested(conn, dep_id):
         _finish(conn, dep, project, "cancelled")
         return
+    from .entitlements import admit
+    if not dep["started_at"] and not admit(conn, dep, project):
+        return                                  # stays queued until the owner has a free build slot
     if not dep["started_at"]:
         _set(conn, dep_id, status="building", stage="initializing", started_at=utcnow())
         from .outhooks import deployment_event

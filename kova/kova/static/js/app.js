@@ -2855,6 +2855,7 @@
     const items = [{ head: u.name, sub: u.email }];
     items.push({ label: u.role === "admin" ? "Make member" : "Make admin", icon: "shield", action: () => patchUser(u.id, { role: u.role === "admin" ? "student" : "admin" }) });
     items.push({ label: "Change plan", icon: "billing", action: () => changePlan(u) });
+    items.push({ label: "Plan limits & usage", icon: "bolt", action: () => editLimits(u) });
     items.push({ label: "Reset password", icon: "key", action: () => patchUser(u.id, { reset_password: true }, true) });
     if (u.locked) items.push({ label: "Unlock account", icon: "lock", action: () => patchUser(u.id, { unlock: true }) });
     items.push({ sep: true });
@@ -2867,6 +2868,23 @@
       else toast("Member updated");
       K.render(); }
     catch (e) { toast(e.message, "error"); }
+  }
+  // kova.entitlements: measured usage and per-person overrides (empty field = plan default).
+  async function editLimits(u) {
+    let d;
+    try { d = await Api.get("/api/admin/users/" + u.id + "/limits"); } catch (e) { toast(e.message, "error"); return; }
+    const b = el("div");
+    b.append(el("p", "muted small", "Last " + d.window_days + " days: " + d.build_minutes + " build minutes · " + fmtBytes(d.bandwidth_bytes || 0) + " served · " + d.concurrent_builds + " building now."));
+    const inputs = {};
+    [["build_minutes", "Build minutes per 30 days"], ["concurrent", "Concurrent builds"], ["bandwidth_gb", "Bandwidth (GB) per 30 days"], ["team_members", "People per team / shared project"]].forEach(([k, label]) => {
+      const f = inputField(label + " (plan: " + (d.limits[k] != null && d.overrides[k] == null ? d.limits[k] : "default") + ")", d.overrides[k] != null ? String(d.overrides[k]) : "");
+      f.input.type = "number"; f.input.min = "0"; inputs[k] = f.input; b.append(f.field);
+    });
+    const note = inputField("Note (why)", ""); b.append(note.field);
+    confirmModal({ title: "Plan limits for " + u.name, body: b, confirmLabel: "Save", onConfirm: async () => {
+      const limits = {}; Object.entries(inputs).forEach(([k, i]) => { if (i.value !== "") limits[k] = Number(i.value); });
+      await Api.put("/api/admin/users/" + u.id + "/limits", { limits, note: note.input.value }); toast("Limits saved");
+    } });
   }
   function changePlan(u) {
     const b = el("div"); const f = el("div", "field"); f.innerHTML = "<label>Plan</label>";

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import requests
 from flask import Blueprint, current_app, has_request_context, jsonify, request
 
-from . import engine, plans
+from . import engine, entitlements, plans
 from .crypto import secrets_for
 from .auth import current_user, login_required
 from .db import audit, get_db, utcnow
@@ -413,7 +413,7 @@ def overview():
         recent=[_dep_public(d, d["pclock"] if d["owner_plan"] == plans.FREE and not d["owner_hosting"] else None, d["latest_id"])
                 | {"project_name": d["pname"], "project_slug": d["pslug"]} for d in recent],
         provider=engine.active_provider(db, current_app.config),
-        plan=user["plan"], limits=plans.limits_for(db, user),
+        plan=user["plan"], limits=entitlements.effective(db, user),
     )
 
 
