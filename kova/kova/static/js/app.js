@@ -3314,6 +3314,11 @@
     ub.append(usageRow("Build minutes", Math.round(d.stats.build_minutes), lim.build_minutes));
     ub.append(usageRow("Concurrent builds", d.stats.building, lim.concurrent));
     ub.append(usageRow("Deployments", d.stats.deploys_30d, lim.build_minutes));
+    // kova.entitlements: whether the build-minute allowance blocks deployments (report-only by default).
+    try {
+      const u = await Api.get("/api/account/usage");
+      if (u.explanation) ub.append(el("div", "muted small", esc(u.explanation) + " Measured over a rolling " + u.window_days + "-day window."));
+    } catch (_e) { /* usage details are optional on this page */ }
     usage.append(ub);
 
     let b = { enabled: false, catalog: [], payments: [], account: { plan: d.plan } };

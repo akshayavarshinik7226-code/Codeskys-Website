@@ -25,6 +25,8 @@ def main():
     x = sub.add_parser("set-expiry", help="TESTING: move a free project's expiry (e.g. to see the 404 page quickly)")
     x.add_argument("--slug", required=True, help="the project's link name")
     x.add_argument("--minutes", type=float, required=True, help="expire this many minutes from now (0 = right now)")
+    im = sub.add_parser("build-minutes-impact", help="read-only: who enforcement would block (run on a sanitized DB copy)")
+    im.add_argument("--db", help="database file (default: the configured one)")
     p = sub.add_parser("create-admin")
     p.add_argument("--email", required=True)
     p.add_argument("--name", default="Administrator")
@@ -80,6 +82,17 @@ def main():
             print(f"\nFAILED: {exc}")
             print("Common causes: wrong SMTP login or key, the From address is not verified at your mail provider, or the server blocks port 587.")
             return 1
+    if args.cmd == "build-minutes-impact":
+        import json as _json
+        from kova.entitlements import impact_report
+        conn = connect(args.db or path)
+        rep = impact_report(conn, app.config)
+        conn.close()
+        print(_json.dumps({k: v for k, v in rep.items() if k != "users"}, indent=2))
+        for r in rep["users"]:
+            print(f"user {r['user_id']}: {r['used']:.0f}/{r['allowance']} min ({r['plan']})"
+                  + (" WOULD BE BLOCKED" if r["would_be_blocked"] else ""))
+        return 0
     if args.cmd == "set-expiry":
         from datetime import datetime, timedelta, timezone
         conn = connect(path)

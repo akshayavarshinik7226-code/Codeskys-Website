@@ -27,7 +27,35 @@ class Entitlements(PlatformCase):
         return [r["title"] for r in self.conn.execute("SELECT title FROM notifications WHERE user_id = ? ORDER BY id",
                                                       (self.student_id,))]
 
+    def test_report_mode_is_the_default_and_never_blocks(self):
+        self.burn_minutes(1000)
+        self.assertEqual(self.call("post", "/api/projects/web-app/deploy").status_code, 201)
+        u = self.client.get("/api/account/usage").get_json()
+        self.assertEqual((u["build_minutes_mode"], u["would_block"]), ("report", True))
+        self.assertIn("not blocked", u["explanation"])
+        self.assertIn("You have used all your build minutes", self.notes())
+
+    def test_grace_existing_accounts_allowance_and_impact_report(self):
+        self.app.config.update(BUILD_MINUTES_MODE="enforce", BUILD_MINUTES_GRACE_PCT=10)
+        self.burn_minutes(320)                                    # over 300, inside the 10 % grace
+        self.assertEqual(self.call("post", "/api/projects/web-app/deploy").status_code, 201)
+        self.burn_minutes(20)
+        self.app.config.update(BUILD_MINUTES_ENFORCE_FROM="2999-01-01T00:00:00+00:00")   # not started yet
+        self.assertEqual(self.call("post", "/api/projects/web-app/deploy").status_code, 201)
+        self.app.config.update(BUILD_MINUTES_ENFORCE_FROM="2020-01-01T00:00:00+00:00",
+                               BUILD_MINUTES_EXISTING_GRACE_DAYS=100000)           # account predates it: report-only
+        self.conn.execute("UPDATE users SET created_at = '2019-06-01T00:00:00+00:00' WHERE id = ?", (self.student_id,))
+        self.conn.commit()
+        self.assertEqual(self.call("post", "/api/projects/web-app/deploy").status_code, 201)
+        self.app.config.update(BUILD_MINUTES_ENFORCE_FROM="", BUILD_MINUTES_ALLOWANCE={"hobby": 5000})
+        self.assertEqual(self.call("post", "/api/projects/web-app/deploy").status_code, 201)
+        self.assertEqual(self.client.get("/api/account/usage").get_json()["limits"]["build_minutes"], 5000)
+        self.app.config.update(BUILD_MINUTES_ALLOWANCE={})
+        rep = entitlements.impact_report(self.conn, self.app.config)
+        self.assertEqual((rep["over_allowance"], rep["would_be_blocked"]), (1, 1))
+
     def test_used_build_minutes_refuse_new_deployments_with_the_reason(self):
+        self.app.config.update(BUILD_MINUTES_MODE="enforce", BUILD_MINUTES_GRACE_PCT=0)
         self.burn_minutes(300)                                   # the free plan's 300 minutes
         r = self.call("post", "/api/projects/web-app/deploy")
         self.assertEqual(r.status_code, 402)

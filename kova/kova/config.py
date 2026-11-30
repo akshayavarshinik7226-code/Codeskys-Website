@@ -216,5 +216,14 @@ def build_config() -> dict:
         "STATUS_INTERVAL": int(os.environ.get("KOVA_STATUS_INTERVAL", "120")),
         "METRICS_INGEST_TOKEN": os.environ.get("KOVA_METRICS_INGEST_TOKEN", "").strip(),
         "METRICS_KEEP_DAYS": int(os.environ.get("KOVA_METRICS_KEEP_DAYS", "90")),
+        # Build minutes (kova.entitlements): "report" (default) measures, shows and alerts but never blocks;
+        # "enforce" refuses new deployments above allowance + grace. Accounts created before ENFORCE_FROM
+        # stay report-only for EXISTING_GRACE_DAYS after it. Allowances per plan can be set here.
+        "BUILD_MINUTES_MODE": os.environ.get("KOVA_BUILD_MINUTES_MODE", "report").strip().lower(),
+        "BUILD_MINUTES_GRACE_PCT": int(os.environ.get("KOVA_BUILD_MINUTES_GRACE_PCT", "10")),
+        "BUILD_MINUTES_ENFORCE_FROM": os.environ.get("KOVA_BUILD_MINUTES_ENFORCE_FROM", "").strip(),
+        "BUILD_MINUTES_EXISTING_GRACE_DAYS": int(os.environ.get("KOVA_BUILD_MINUTES_EXISTING_GRACE_DAYS", "30")),
+        "BUILD_MINUTES_ALLOWANCE": {plan: int(v) for plan, v in (
+            (p, os.environ.get(f"KOVA_BUILD_MINUTES_{p.upper()}", "")) for p in ("hobby", "pro", "team", "premium")) if v},
         "WEBHOOK_ALLOW_PRIVATE": os.environ.get("KOVA_WEBHOOK_ALLOW_PRIVATE", "0") == "1",
     }

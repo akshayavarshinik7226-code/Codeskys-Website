@@ -19,7 +19,7 @@ listed at the end of `UPGRADE_TRACKER.md`).
   `KOVA_SITE_CACHE_DIR` (instance/site-cache).
 * Behaviour changes visible without any new configuration: uptime probes of live deployments every
   5 min (outbound GETs from the website), the `/status` page, compression on uploaded sites, build-minute
-  enforcement (free plan 300 min / 30 days — check current usage first: `GET /api/admin/users/<id>/limits`),
+  measurement and alerts (report-only by default; see step 3),
   concurrent-build queueing, password change signs out other browsers.
 
 ## Before the release
@@ -28,9 +28,13 @@ listed at the end of `UPGRADE_TRACKER.md`).
 2. Copy production `kova.db` (never the live file): `sqlite3 kova.db ".backup /tmp/kova-copy.db"`, then on a
    staging container: start the new image with `DATABASE=/tmp/kova-copy.db` and confirm `/health`, sign-in,
    projects list, billing page, admin overview. Migrations run on start.
-3. **Build-minute check:** on the copy, for each paying and free user, compare
-   `GET /api/admin/users/<id>/limits` → `build_minutes` with the plan; anyone over would have new
-   deployments refused after release. Give them an override first if that is not wanted.
+3. **Build minutes ship in report-only mode** (`KOVA_BUILD_MINUTES_MODE=report`, the default): usage is
+   measured, shown and alerted, nothing is blocked. Before ever setting `enforce`, run on the sanitized
+   copy: `python manage.py build-minutes-impact --db /tmp/kova-copy.db` (read-only; also
+   `GET /api/admin/build-minutes/impact`) and give overrides where needed. Enforcement then applies a grace
+   (`KOVA_BUILD_MINUTES_GRACE_PCT`, 10 %), and accounts older than `KOVA_BUILD_MINUTES_ENFORCE_FROM` stay
+   report-only for `KOVA_BUILD_MINUTES_EXISTING_GRACE_DAYS` (30). Allowances per plan:
+   `KOVA_BUILD_MINUTES_HOBBY` / `_PRO` / `_TEAM` / `_PREMIUM`.
 4. Run `python -m pytest -q` on the release commit (expect the `TEST_RESULTS.md` numbers).
 5. Take a platform backup (`infra/platform/backup.py backup`, or at least the `.backup` copy above) and
    note the current website image tag for rollback (as in previous releases: `/root/pre-<name>/rollback.sh`).
