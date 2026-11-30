@@ -67,7 +67,15 @@ they were run separately below, except Garage.
 
 ## Full suite
 
-FULL_SUITE_PM
+| When | Commit | Result |
+|---|---|---|
+| first attempt | `1255a4c` | **stalled for over 4 hours** and was stopped — it ran while other Docker tests (Garage, browser, compose) ran at the same time; the cause was not identified |
+| clean re-run | `1c53a4a` + docs | `python -m pytest -v -o faulthandler_timeout=300`: **925 passed, 27 skipped, 0 failed**, 626 subtests, 14 min 40 s |
+
+The 27 skips are the real-server classes that need `KOVA_TEST_*` variables: managed databases and their
+backups (PostgreSQL, MySQL/MariaDB, Redis, MongoDB) and Garage. Garage was run separately this afternoon
+(10 passed), the managed-database classes this morning (all engines passed); the database **backup**
+classes last ran on 29 Nov.
 
 ## New and re-run real-infrastructure tests
 
