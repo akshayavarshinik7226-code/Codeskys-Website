@@ -223,6 +223,18 @@ class RealGarage(PlatformCase):
         listed = self.client.get(f"/api/projects/web-app/storage/{ba['id']}/objects").get_json()["objects"]
         self.assertEqual(sorted(o["key"] for o in listed), ["big.bin", "notes/a.txt"])
 
+    def test_lifecycle_rules_are_stored_by_garage(self):
+        self.as_student()
+        self.create(deploy=False)
+        b, _ = self.bucket_for(self.client, "web-app")
+        base = f"/api/projects/web-app/storage/{b['id']}/lifecycle"
+        self.assertEqual(self.call("put", base, {"expire_days": 0}).status_code, 400)
+        r = self.call("put", base, {"expire_days": 30, "abort_multipart_days": 2, "prefix": "tmp/"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(self.client.get(base).get_json()["rules"], {"expire_days": 30, "abort_multipart_days": 2, "prefix": "tmp/"})
+        self.assertEqual(self.call("delete", base).status_code, 200)
+        self.assertIsNone(self.client.get(base).get_json()["rules"])
+
     def test_signed_urls_rotation_and_delete(self):
         self.as_student()
         self.create(deploy=False)
@@ -231,9 +243,9 @@ class RealGarage(PlatformCase):
                         {"key": "up/photo.txt", "method": "PUT", "expires": 60}).get_json()["url"]
         self.assertEqual(requests.put(put, data=b"hello via signed url", timeout=10).status_code, 200)
         get = self.call("post", f"/api/projects/web-app/storage/{b['id']}/sign",
-                        {"key": "up/photo.txt", "expires": 1}).get_json()["url"]
+                        {"key": "up/photo.txt", "expires": 3}).get_json()["url"]
         self.assertEqual(requests.get(get, timeout=10).content, b"hello via signed url")
-        time.sleep(2.5)
+        time.sleep(4.5)
         self.assertIn(requests.get(get, timeout=10).status_code, (400, 403))          # expired: refused
         tampered = get.replace("up/photo.txt", "up/other.txt")
         self.assertIn(requests.get(tampered, timeout=10).status_code, (400, 403))

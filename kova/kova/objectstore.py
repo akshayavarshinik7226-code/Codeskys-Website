@@ -414,3 +414,72 @@ def delete_bucket(slug, bucket_id):
     except StorageError as exc:
         return err(_say(exc), 502)
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- lifecycle rules (S3 PutBucketLifecycleConfiguration)
+
+def lifecycle_xml(expire_days, abort_days, prefix="") -> str:
+    rule = f"<ID>codeskys</ID><Status>Enabled</Status><Filter><Prefix>{prefix}</Prefix></Filter>"
+    if expire_days:
+        rule += f"<Expiration><Days>{int(expire_days)}</Days></Expiration>"
+    if abort_days:
+        rule += f"<AbortIncompleteMultipartUpload><DaysAfterInitiation>{int(abort_days)}</DaysAfterInitiation></AbortIncompleteMultipartUpload>"
+    return f'<?xml version="1.0" encoding="UTF-8"?><LifecycleConfiguration><Rule>{rule}</Rule></LifecycleConfiguration>'
+
+
+def _lifecycle_call(cfg, row, method, body=b""):
+    import base64
+    url = _signed(cfg, row, method, query={"lifecycle": ""})
+    headers = {"Content-MD5": base64.b64encode(hashlib.md5(body).digest()).decode()} if body else {}  # noqa: S324 - S3 requires MD5
+    return requests.request(method, url, data=body or None, headers=headers, timeout=15)
+
+
+@bp.get("/projects/<slug>/storage/<int:bucket_id>/lifecycle")
+@login_required
+def get_lifecycle(slug, bucket_id):
+    row = _row(_project(slug), bucket_id)
+    if row is None:
+        return err("Bucket not found.", 404)
+    r = _lifecycle_call(current_app.config, row, "GET")
+    if r.status_code == 404 or "<Rule>" not in r.text:
+        return jsonify(rules=None)
+    m = re.search(r"<Days>(\d+)</Days>", r.text)
+    a = re.search(r"<DaysAfterInitiation>(\d+)</DaysAfterInitiation>", r.text)
+    p = re.search(r"<Prefix>([^<]*)</Prefix>", r.text)
+    return jsonify(rules={"expire_days": int(m.group(1)) if m else None, "abort_multipart_days": int(a.group(1)) if a else None,
+                          "prefix": p.group(1) if p else ""}, status=r.status_code)
+
+
+@bp.put("/projects/<slug>/storage/<int:bucket_id>/lifecycle")
+@login_required
+def set_lifecycle(slug, bucket_id):
+    row = _row(_project(slug, "developer"), bucket_id)
+    if row is None:
+        return err("Bucket not found.", 404)
+    d = request.get_json(silent=True) or {}
+    try:
+        expire = int(d["expire_days"]) if d.get("expire_days") else None
+        abort = int(d["abort_multipart_days"]) if d.get("abort_multipart_days") else None
+    except (TypeError, ValueError):
+        return err("Days must be whole numbers.")
+    prefix = str(d.get("prefix") or "")
+    if (expire is not None and not 1 <= expire <= 3650) or (abort is not None and not 1 <= abort <= 365) or not (expire or abort):
+        return err("Give expire_days (1–3650) and/or abort_multipart_days (1–365).")
+    if prefix and not OBJECT_KEY.fullmatch(prefix):
+        return err("The prefix must look like an object key, e.g. tmp/.")
+    r = _lifecycle_call(current_app.config, row, "PUT", lifecycle_xml(expire, abort, prefix).encode())
+    if r.status_code != 200:
+        return err(f"The storage server refused the rule (HTTP {r.status_code}).", 502)
+    audit("storage.lifecycle_set", actor_id=current_user()["id"], target=row["bucket"], project_id=row["project_id"],
+          detail=f"expire={expire} abort={abort} prefix={prefix}")
+    return jsonify(ok=True)
+
+
+@bp.delete("/projects/<slug>/storage/<int:bucket_id>/lifecycle")
+@login_required
+def delete_lifecycle(slug, bucket_id):
+    row = _row(_project(slug, "developer"), bucket_id)
+    if row is None:
+        return err("Bucket not found.", 404)
+    r = _lifecycle_call(current_app.config, row, "DELETE")
+    return jsonify(ok=r.status_code in (200, 204)), (200 if r.status_code in (200, 204) else 502)

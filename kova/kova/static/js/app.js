@@ -163,7 +163,8 @@
     cancel.onclick = closeLayer;
     btn.onclick = async () => {
       btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Working…';
-      try { await onConfirm(); closeLayer(); }
+      // Close only this dialog: onConfirm may have replaced it with one that must stay open (a new secret).
+      try { await onConfirm(); if (layer.contains(btn)) closeLayer(); }
       catch (e) { toast(e.message, "error"); btn.disabled = false; btn.textContent = confirmLabel || "Confirm"; }
     };
     openModal({ title, desc, body: body || "", foot: [cancel, btn] });
@@ -2202,6 +2203,12 @@
       row.innerHTML = "<div style='flex:1;min-width:0'><b class='mono ellipsis'>" + esc(b.bucket) + "</b><div class='muted small'>" + esc(used) + " · key <code>" + esc(b.access_key_id) + "</code></div></div>";
       row.append(K.btn("Files", { cls: "sm ghost", onClick: () => files(b) }));
       row.append(K.btn("Usage", { cls: "sm ghost", onClick: async () => { try { await Api.post("/api/projects/" + p.slug + "/storage/" + b.id + "/usage"); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+      row.append(K.btn("Lifecycle", { cls: "sm ghost", onClick: async () => {
+        const cur = (await Api.get("/api/projects/" + p.slug + "/storage/" + b.id + "/lifecycle")).rules || {};
+        const bd = el("div"); const ex = inputField("Delete files after (days)", cur.expire_days || ""); const ab = inputField("Abort unfinished multipart uploads after (days)", cur.abort_multipart_days || ""); const px = inputField("Only files starting with (optional prefix)", cur.prefix || "", "tmp/");
+        bd.append(ex.field, ab.field, px.field);
+        confirmModal({ title: "Lifecycle rule for " + b.bucket, body: bd, confirmLabel: "Save rule", onConfirm: async () => { await Api.put("/api/projects/" + p.slug + "/storage/" + b.id + "/lifecycle", { expire_days: ex.input.value || null, abort_multipart_days: ab.input.value || null, prefix: px.input.value.trim() }); toast("Lifecycle rule saved"); } });
+      } }));
       row.append(K.btn("New key", { cls: "sm ghost", onClick: () => confirmModal({ title: "Create a new key?", desc: "The old key stops working at once. The S3_* variables are updated; redeploy so the app uses them.", confirmLabel: "Create new key", onConfirm: async () => {
         const r = await Api.post("/api/projects/" + p.slug + "/storage/" + b.id + "/rotate");
         showSecret("New secret key", "Key " + esc(r.access_key_id) + ". Copy the secret now — Codeskys won’t show it again.", r.secret_access_key);
