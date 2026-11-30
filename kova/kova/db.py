@@ -827,6 +827,30 @@ MIGRATIONS = [
         size INTEGER NOT NULL, sha256 TEXT NOT NULL, stored_name TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
     );
     """,
+    # 26: optional AI gateway (kova.aigateway). Additive only; unused until an administrator adds a provider.
+    """
+    CREATE TABLE ai_providers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, base_url TEXT NOT NULL, api_key_enc TEXT,
+        models TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 10, enabled INTEGER NOT NULL DEFAULT 1,
+        price_in_per_1k REAL NOT NULL DEFAULT 0, price_out_per_1k REAL NOT NULL DEFAULT 0,
+        monthly_budget_usd REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+    );
+    CREATE TABLE ai_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, monthly_tokens INTEGER NOT NULL DEFAULT 0,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL, revoked_at TEXT
+    );
+    CREATE TABLE ai_usage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+        key_id INTEGER, provider_id INTEGER, model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0, cost_micro INTEGER NOT NULL DEFAULT 0, latency_ms INTEGER,
+        status TEXT NOT NULL, estimated INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX idx_ai_usage_user ON ai_usage(user_id, ts);
+    CREATE INDEX idx_ai_usage_key ON ai_usage(key_id, ts);
+    """,
 ]
 
 

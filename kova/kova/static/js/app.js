@@ -2110,6 +2110,7 @@
     cards.push(await functionsCard(p));
     cards.push(await monitoringCard(p));
     cards.push(await peopleCard(p));
+    cards.push(await aiCard(p));
     cards.push(authorizationCard(p), liveAppCard(p), danger);
     stack.append(...cards);
     body.append(stack);
@@ -2408,6 +2409,58 @@
     return card;
   }
 
+  // AI (kova.aigateway): assistance and project API keys. Off unless the server has a provider.
+  async function aiCard(p) {
+    const card = el("div", "card setting");
+    card.append(el("div", "card-head", "<div><h3>AI assistance & API</h3><p>Optional. Uses only the AI providers this Codeskys server configured; deployment logs are redacted, and code is sent only when you paste it below.</p></div>"));
+    const body = el("div", "card-pad stack"); card.append(body);
+    let d;
+    try { d = await Api.get("/api/projects/" + p.slug + "/ai"); } catch (e) { body.append(el("div", "muted", esc(e.message))); return card; }
+    if (!d.enabled || !d.providers) body.append(el("div", "muted small", "AI is not set up on this server. The assistant below still shows the rule-based diagnosis."));
+    else body.append(el("div", "muted small", "Models: " + d.models.map(esc).join(", ") + " · your tokens this month: " + d.my_tokens.used.toLocaleString() + " of " + d.my_tokens.limit.toLocaleString()));
+    if (p.my_role !== "viewer") {
+      const row = el("div", "row"); const task = el("select", "select");
+      task.innerHTML = d.tasks.map((t) => "<option value='" + t + "'>" + t.replace(/_/g, " ") + "</option>").join("");
+      const text = el("textarea", "input mono"); text.rows = 4; text.placeholder = "Optional: paste code or an error message to include (sent to the AI provider)";
+      const out = el("div", "small");
+      row.append(task, K.btn("Ask", { cls: "accent sm", onClick: async () => {
+        out.textContent = "Thinking…";
+        try {
+          const r = await Api.post("/api/projects/" + p.slug + "/ai/assist", { task: task.value, text: text.value });
+          out.innerHTML = (r.ai ? "<b>" + esc(r.ai.provider) + "</b><pre class='mono small' style='white-space:pre-wrap'>" + esc(r.ai.answer) + "</pre>" : "<div class='muted'>" + esc(r.note || "") + "</div>") +
+            (r.rule_based && r.rule_based.length ? "<div><b>Rule-based findings</b><ul>" + r.rule_based.map((f) => "<li>" + esc(f.title) + " — " + esc(f.suggestion || "") + "</li>").join("") + "</ul></div>" : "");
+        } catch (e) { out.textContent = e.message; }
+      } }));
+      body.append(row, text, out);
+      if (d.enabled) {
+        body.append(el("h4", "", "Project API keys"), el("div", "muted small", "OpenAI-compatible endpoint: <code>" + esc(d.endpoint) + "</code> (chat/completions, models)."));
+        d.keys.forEach((k) => { const r = el("div", "row small", "<code style='flex:1'>" + esc(k.prefix) + "…</code><span class='muted'>" + esc(k.name) + (k.revoked_at ? " · revoked" : "") + "</span>");
+          if (!k.revoked_at) r.append(K.btn("Revoke", { cls: "sm danger-ghost", onClick: async () => { await Api.del("/api/projects/" + p.slug + "/ai/keys/" + k.id); K.render(); } })); body.append(r); });
+        body.append(K.btn("New API key", { cls: "sm", icon: "plus", onClick: async () => { const r = await Api.post("/api/projects/" + p.slug + "/ai/keys", { name: "key" }); showSecret("AI API key", "Use it as a Bearer token. Codeskys won’t show it again.", r.key); } }));
+      }
+    }
+    return card;
+  }
+  async function platformAI(body) {
+    const d = await Api.get("/api/admin/ai");
+    body.append(el("div", "callout " + (d.enabled ? "info" : "warn"), "<div>" + (d.enabled ? "The AI gateway is on (KOVA_AI_GATEWAY=1)." : "The AI gateway is off. Set KOVA_AI_GATEWAY=1 to use it; nothing is sent to any provider while it is off.") +
+      " Spent this month: $" + d.spent_usd.toFixed(4) + (d.monthly_budget_usd ? " of $" + d.monthly_budget_usd : " (no platform budget set)") + ".</div>"));
+    const list = el("div", "card card-pad stack");
+    list.append(el("h3", "", "Providers"));
+    if (!d.providers.length) list.append(el("div", "muted small", "No providers. A local OpenAI-compatible server (for example Ollama at http://host:11434/v1) costs nothing."));
+    d.providers.forEach((pr) => {
+      const u = d.usage.find((x) => x.provider_id === pr.id) || {};
+      const r = el("div", "row small", "<div style='flex:1'><b>" + esc(pr.name) + "</b> <code>" + esc(pr.base_url) + "</code><div class='muted'>models " + esc(pr.models) + " · priority " + pr.priority + (pr.has_key ? " · key stored" : "") + " · " + (u.n || 0) + " calls, " + (u.tokens || 0) + " tokens, " + (u.errors || 0) + " errors this month</div></div>");
+      r.append(K.btn("Check", { cls: "sm ghost", onClick: async () => { const c = await Api.post("/api/admin/ai/providers/" + pr.id + "/check"); toast(c.ok ? "Available: " + c.available.join(", ") + (c.missing.length ? " · missing " + c.missing.join(", ") : "") : "Not reachable", c.ok ? undefined : "error"); } }),
+        K.btn(pr.enabled ? "Disable" : "Enable", { cls: "sm ghost", onClick: async () => { await Api.patch("/api/admin/ai/providers/" + pr.id, { enabled: !pr.enabled }); K.render(); } }),
+        K.btn("Delete", { cls: "sm danger-ghost", onClick: async () => { await Api.del("/api/admin/ai/providers/" + pr.id); K.render(); } }));
+      list.append(r);
+    });
+    const f = el("div", "grid-2"); const fields = {};
+    [["name", "Name"], ["base_url", "Base URL (…/v1)"], ["models", "Models (comma-separated)"], ["api_key", "API key (optional)"], ["priority", "Priority (lower first)"], ["price_in_per_1k", "USD per 1K input tokens"], ["price_out_per_1k", "USD per 1K output tokens"], ["monthly_budget_usd", "Monthly budget USD (0 = none)"]].forEach(([k, l]) => { const x = inputField(l, ""); if (k === "api_key") x.input.type = "password"; fields[k] = x.input; f.append(x.field); });
+    list.append(f, K.btn("Add provider", { cls: "accent sm", icon: "plus", onClick: async () => { const b = {}; Object.entries(fields).forEach(([k, i]) => { if (i.value) b[k] = i.value; }); try { await Api.post("/api/admin/ai/providers", b); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+    body.append(list);
+  }
   // People & access (kova.teams): direct project members, invitations and the project's team.
   async function peopleCard(p) {
     const card = el("div", "card setting");
@@ -3783,11 +3836,11 @@
     const d = await Api.get("/api/admin/overview");
     K.setNav("platform");
     K.setCrumbs([{ label: "Platform" }]);
-    const tab = ["deployments", "queue", "settings", "projects", "system", "status"].includes(params.t) ? params.t : "overview";
+    const tab = ["deployments", "queue", "settings", "projects", "system", "status", "ai"].includes(params.t) ? params.t : "overview";
     const head = K.pageHead("Platform", "Everything running on this Codeskys instance.");
     const tabs = el("div", "tabs");
     [["overview", "Overview"], ["deployments", "Deployments"], ["projects", "Projects"],
-     ["queue", "Queue"], ["system", "Server & capacity"], ["status", "Status & incidents"], ["settings", "Settings"]].forEach(([k, label]) => {
+     ["queue", "Queue"], ["system", "Server & capacity"], ["status", "Status & incidents"], ["ai", "AI gateway"], ["settings", "Settings"]].forEach(([k, label]) => {
       const a = el("a", k === tab ? "on" : "", label);
       a.href = "#/platform" + (k === "overview" ? "" : "?t=" + k);
       tabs.append(a);
@@ -3800,6 +3853,7 @@
     else if (tab === "queue") await platformQueue(body);
     else if (tab === "system") await platformSystem(body);
     else if (tab === "status") await platformStatus(body);
+    else if (tab === "ai") await platformAI(body);
     else platformSettings(body, d);
   });
 

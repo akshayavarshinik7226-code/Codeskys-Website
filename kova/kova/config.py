@@ -219,6 +219,12 @@ def build_config() -> dict:
         # Build minutes (kova.entitlements): "report" (default) measures, shows and alerts but never blocks;
         # "enforce" refuses new deployments above allowance + grace. Accounts created before ENFORCE_FROM
         # stay report-only for EXISTING_GRACE_DAYS after it. Allowances per plan can be set here.
+        # Optional AI gateway (kova.aigateway): off unless KOVA_AI_GATEWAY=1 and a provider is added.
+        "AI_GATEWAY": os.environ.get("KOVA_AI_GATEWAY", "0") == "1",
+        "AI_TIMEOUT": int(os.environ.get("KOVA_AI_TIMEOUT", "60")),
+        "AI_MONTHLY_BUDGET_USD": float(os.environ.get("KOVA_AI_MONTHLY_BUDGET_USD", "0") or 0),
+        "AI_TOKENS": {plan: int(v) for plan, v in ((p, os.environ.get(f"KOVA_AI_TOKENS_{p.upper()}", ""))
+                                                   for p in ("hobby", "pro", "team", "premium")) if v},
         # CI/CD pipelines (kova.pipelines): commands run only on the host pipeline runner.
         "PIPELINES_RUNNER_URL": os.environ.get("KOVA_PIPELINES_RUNNER_URL", "").strip(),
         "PIPELINES_RUNNER_TOKEN": os.environ.get("KOVA_PIPELINES_RUNNER_TOKEN", "").strip(),
