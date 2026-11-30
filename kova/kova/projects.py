@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 import sqlite3
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -770,6 +771,8 @@ def delete_project(slug):
     uploads.remove_project_files(current_app.config, p["id"])
     from .statichost import remove_project as remove_artifacts
     remove_artifacts(current_app.config, p["id"])
+    import shutil
+    shutil.rmtree(Path(current_app.config["INSTANCE_DIR"]) / "form-files" / str(int(p["id"])), ignore_errors=True)
     audit("project.deleted", actor_id=current_user()["id"], target=slug, ip=request.remote_addr)
     return jsonify(ok=True)
 

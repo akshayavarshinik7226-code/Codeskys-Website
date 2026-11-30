@@ -1909,8 +1909,11 @@
       const row = el("div", "form-submission");
       row.innerHTML = "<b>#" + s.id + "</b><span class='muted small'>" + esc(dateTime(s.created_at)) + "</span>";
       const data = el("div", "form-submission-data");
-      Object.entries(s.data).forEach(([k, v]) => data.append(el("div", "form-submission-field", "<span>" + esc(k) + "</span><b>" + esc(typeof v === "boolean" ? (v ? "Yes" : "No") : v) + "</b>")));
-      row.append(data); card.append(row);
+      Object.entries(s.data).forEach(([k, v]) => data.append(el("div", "form-submission-field", "<span>" + esc(k) + "</span><b>" + esc(typeof v === "boolean" ? (v ? "Yes" : "No") : v == null ? "—" : v) + "</b>")));
+      (s.files || []).forEach((f) => { const fl = el("div", "form-submission-field", "<span>" + esc(f.field) + "</span>"); const dl = el("a", "link", esc(f.filename) + " (" + fmtBytes(f.size) + ")"); dl.href = f.url; dl.setAttribute("download", ""); fl.append(dl); data.append(fl); });
+      row.append(data);
+      if (p.my_role !== "viewer") row.append(K.btn("Delete", { cls: "sm danger-ghost", onClick: () => confirmModal({ title: "Delete submission #" + s.id + "?", desc: "Its data and files are removed for good.", confirmLabel: "Delete", danger: true, onConfirm: async () => { await Api.del("/api/projects/" + p.slug + "/forms/" + a.formId + "/submissions/" + s.id); toast("Deleted"); K.render(); } }) }));
+      card.append(row);
     });
     body.append(card);
   }));
@@ -1933,7 +1936,7 @@
         const lb = inputField("Label", f.label, "Field label"); lb.input.oninput = () => f.label = lb.input.value;
         g.append(kn.field, lb.field);
         const g2 = el("div", "grid-2");
-        const ty = el("div", "field"); ty.innerHTML = "<label>Type</label>"; const sel = el("select", "select"); sel.innerHTML = ["text", "email", "textarea", "number", "url", "checkbox"].map((x) => "<option value='" + x + "' " + (f.type === x ? "selected" : "") + ">" + x + "</option>").join(""); sel.onchange = () => f.type = sel.value; ty.append(sel);
+        const ty = el("div", "field"); ty.innerHTML = "<label>Type</label>"; const sel = el("select", "select"); sel.innerHTML = ["text", "email", "textarea", "number", "url", "checkbox", "file"].map((x) => "<option value='" + x + "' " + (f.type === x ? "selected" : "") + ">" + x + "</option>").join(""); sel.onchange = () => f.type = sel.value; ty.append(sel);
         const req = mkCheck("Required", f.required); req.input.onchange = () => f.required = req.input.checked;
         g2.append(ty, req.wrap);
         const rm = K.btn("Remove field", { cls: "danger-ghost sm", icon: "trash", onClick: () => { fields.splice(i, 1); paintFields(); } });
@@ -1944,9 +1947,11 @@
     const add = K.btn("Add field", { cls: "ghost", icon: "plus", onClick: () => { fields.push({ name: "field_" + (fields.length + 1), label: "New field", type: "text", required: false, max_length: 1000 }); paintFields(); } });
     wrap.append(el("div", "field", "<label>Fields</label>"), fieldsWrap, add);
     const sf = inputField("Success message", "Thanks — your response has been received.", "Thank you"); wrap.append(sf.field);
+    const nt = inputField("Email new responses to (optional)", "", State.user.email); wrap.append(nt.field);
+    nt.field.append(el("div", "hint", "Up to 5 people who have access to this project, separated by commas. File fields accept PDF, images, Office documents, text and ZIP files up to 5 MB."));
     const save = K.btn("Create form", { cls: "accent", icon: "check", onClick: async () => {
       try {
-        const r = await Api.post("/api/projects/" + p.slug + "/forms", { name: name.value, fields, success_message: sf.input.value });
+        const r = await Api.post("/api/projects/" + p.slug + "/forms", { name: name.value, fields, success_message: sf.input.value, notify_emails: nt.input.value });
         K.closeLayer(); toast("Form created"); K.render();
       } catch (e) { toast(e.message, "error"); }
     } });

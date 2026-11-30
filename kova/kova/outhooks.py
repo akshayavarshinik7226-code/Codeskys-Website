@@ -34,7 +34,7 @@ from .jobs import enqueue, handler
 
 bp = Blueprint("outhooks", __name__, url_prefix="/api")
 
-EVENTS = ("deploy.started", "deploy.ready", "deploy.failed", "deploy.cancelled", "deploy.expired")
+EVENTS = ("deploy.started", "deploy.ready", "deploy.failed", "deploy.cancelled", "deploy.expired", "form.submitted")
 MAX_HOOKS = 5
 MAX_ATTEMPTS = 4
 TIMEOUT = 10

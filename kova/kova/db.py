@@ -727,6 +727,21 @@ MIGRATIONS = [
         recovery_hashes TEXT NOT NULL DEFAULT '[]'
     );
     """,
+    # 22: form attachments, notifications and webhooks (kova.forms). Additive only: existing forms keep
+    # notifying nobody until their owner turns it on.
+    """
+    ALTER TABLE project_forms ADD COLUMN notify_emails TEXT NOT NULL DEFAULT '';
+    CREATE TABLE form_attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        submission_id INTEGER NOT NULL REFERENCES form_submissions(id) ON DELETE CASCADE,
+        form_id INTEGER NOT NULL REFERENCES project_forms(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        field TEXT NOT NULL, filename TEXT NOT NULL, size INTEGER NOT NULL, mime TEXT NOT NULL,
+        sha256 TEXT NOT NULL, stored_name TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_form_attachments ON form_attachments(submission_id);
+    CREATE INDEX idx_form_attachments_project ON form_attachments(project_id);
+    """,
 ]
 
 
