@@ -365,3 +365,13 @@ See `TEST_RESULTS.md`.
 8. New public page `/status`.
 9. Changing your password now signs out your other browsers (security behaviour change; the response says how many).
 10. Uploaded sites: compressed responses and `/_codeskys/image` (sites without them behave as before).
+
+## Packages — 30 Nov 2026
+
+Built from `f041441` (this section is committed after them). In `C:\Users\aksha\Downloads`; checksums also in `codeskys-v4.sha256`.
+
+| File | How it was checked | sha256 |
+|---|---|---|
+| `codeskys-upgrade-v4.bundle` (`origin/main..feature/platform-upgrade-v4`, 35 commits) | `git bundle verify`: okay (prerequisite `origin/main` @ `690bd96` is on GitHub) | `f68a6d5ed165ccbe8f3dd6389a36aa74d39c58b79699879593b47220e078e181` |
+| `codeskys-upgrade-v4.patch` (one cumulative `git diff --binary origin/main HEAD`; a per-commit series cannot be replayed because of the V2 merge commit) | applied with `git apply` to a clean `origin/main` worktree: the resulting tree is identical to the branch (0 files differ) | `27d038a8238d6e2d9a9af794fab953a257e2089832056258dca566d6f9c02ce8` |
+| `codeskys-kova-v4.zip` (`git archive HEAD kova`, 217 files) | no `instance/`, `.env`, database or key files inside | `57b1cc6df604694797e73da99ee38449d63b39f1419ae4566514f49a8ac80fab` |
