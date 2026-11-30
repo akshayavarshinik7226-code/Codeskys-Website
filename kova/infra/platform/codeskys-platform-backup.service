@@ -1,0 +1,10 @@
+[Unit]
+Description=Codeskys platform database + instance backup (encrypted, verified by a test restore)
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/codeskys/platform-backup.env
+# The website's data folder as mounted on the host (the Coolify volume of the website container).
+ExecStart=/usr/bin/python3 /opt/codeskys-platform/backup.py scheduled --db ${CODESKYS_PLATFORM_DB} --instance ${CODESKYS_PLATFORM_INSTANCE} --keep 14
+Nice=10
+IOSchedulingClass=idle

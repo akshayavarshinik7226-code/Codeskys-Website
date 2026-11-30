@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Codeskys platform backup every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:15:00 UTC
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target
