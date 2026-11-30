@@ -13,8 +13,8 @@ Everything not yet IMPLEMENTED AND VERIFIED, grouped by what unblocks it. Row-le
    selection, routing + fallback, per-user metering and plan limits; local model first (Ollama /
    llama.cpp server). AI troubleshooting on top of the existing rule-based `diagnosis.py`; never send
    source code unless the owner turns it on per project.
-3. **OpenAPI + SDKs** — add V4 routes to `docs/openapi.json`; Python and JavaScript SDKs generated from
-   it; CLI commands for databases, storage, functions, teams, monitoring.
+3. **OpenAPI + SDKs** — request/response schemas in `docs/openapi.json` (V4 routes are listed since 30 Nov);
+   Python and JavaScript SDKs generated from it; CLI commands for databases, storage, functions, teams, monitoring.
 4. **Deployment strategies** — PR previews (GitHub `pull_request` webhook), protected preview URLs (signed
    cookie gate), promotion, approvals (reuse team roles), deployment expiry for previews.
 5. **Organizations above teams**, org quotas, shared configuration.
