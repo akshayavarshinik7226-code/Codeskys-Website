@@ -2743,7 +2743,9 @@
           confirmModal({ title: "Import students into " + c.name, body: b, confirmLabel: "Import", onConfirm: async () => {
             const r = await Api.post("/api/cohorts/" + c.id + "/students/import", { csv: ta.value });
             toast(r.added + " added, " + r.created.length + " new accounts, " + r.skipped.length + " skipped");
-            if (r.created.length) showSecret("New accounts", "Share each temporary password with its student. They are not shown again.", r.created.map((x) => x.email + "," + x.temporary_password).join("\n"));
+            // confirmModal closes the top layer after this resolves: open the passwords once it has.
+            const creds = r.created.map((x) => x.email + "," + x.temporary_password).join("\n");
+            if (r.created.length) setTimeout(() => showSecret("New accounts", "Share each temporary password with its student. They are not shown again.", creds), 0);
             else K.render();
           } });
         } }));
@@ -3266,7 +3268,7 @@
       const row = el("div", "row");
       row.append(K.btn("New recovery codes", { cls: "sm ghost", onClick: () => {
         const b = el("div"); const f = inputField("Current code", "", "123456"); b.append(f.field);
-        confirmModal({ title: "New recovery codes", desc: "The old codes stop working.", body: b, confirmLabel: "Create", onConfirm: async () => { codesModal((await Api.post("/api/account/mfa/recovery-codes", { code: f.input.value.trim() })).recovery_codes); } });
+        confirmModal({ title: "New recovery codes", desc: "The old codes stop working.", body: b, confirmLabel: "Create", onConfirm: async () => { const codes = (await Api.post("/api/account/mfa/recovery-codes", { code: f.input.value.trim() })).recovery_codes; setTimeout(() => codesModal(codes), 0); } });
       } }), K.btn("Turn off", { cls: "sm danger-ghost", onClick: () => {
         const b = el("div"); const pw = inputField("Password", ""); pw.input.type = "password"; const f = inputField("Code or recovery code", ""); b.append(pw.field, f.field);
         confirmModal({ title: "Turn off two-step sign-in?", body: b, confirmLabel: "Turn off", danger: true, onConfirm: async () => { await Api.post("/api/account/mfa/disable", { password: pw.input.value, code: f.input.value.trim() }); toast("Two-step sign-in is off"); K.render(); } });
@@ -3283,7 +3285,8 @@
         const f = inputField("Code from the app", "", "123456"); b.append(f.field);
         confirmModal({ title: "Set up two-step sign-in", body: b, confirmLabel: "Turn on", onConfirm: async () => {
           const out = await Api.post("/api/account/mfa/enable", { code: f.input.value.trim() });
-          K.render(); codesModal(out.recovery_codes);
+          // confirmModal closes the top layer after this resolves: show the codes once it has.
+          K.render(); setTimeout(() => codesModal(out.recovery_codes), 0);
         } });
       } }));
     }
