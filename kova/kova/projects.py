@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import requests
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, has_request_context, jsonify, request
 
 from . import engine, plans
 from .crypto import secrets_for
@@ -107,10 +107,13 @@ def _unique_slug(db, base):
     return slug
 
 
-def _load_project(slug):
+def _load_project(slug, need=None):
+    """The project if the signed-in person's role on it (kova.teams) is at least ``need``.
+    Default: viewer for reads, developer for changes. Everyone else gets None ("not found")."""
+    from .teams import at_least, method_need, project_role
     user = current_user()
     row = get_db().execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
-    if row is None or (user["role"] != "admin" and row["owner_id"] != user["id"]):
+    if row is None or not at_least(project_role(get_db(), user, row), need or method_need()):
         return None
     return row
 
@@ -200,20 +203,26 @@ def _project_public(p, db=None, full=False):
     out["source"] = p["source_type"]
     out["spa_fallback"] = bool(p["spa_fallback"])
     out["ttl_hours"] = p["ttl_hours"]
+    from .teams import at_least, project_role
+    role = project_role(db, current_user(), p) if has_request_context() else "owner"
+    out["my_role"] = role
+    out["team_id"] = p["team_id"]
+    out["shared"] = role is not None and p["owner_id"] != (current_user() or {"id": None})["id"]
     if full:
         out.update({k: p[k] for k in ("root_dir", "install_command", "build_command", "output_dir", "start_command",
                                       "port", "node_version", "provider_ref", "limits_memory", "limits_cpus")})
         out["auto_deploy"] = bool(p["auto_deploy"])
         out["preview_deploys"] = bool(p["preview_deploys"])
         base = request.host_url.rstrip("/")
-        # The webhook secret itself is never returned — only the URLs that carry the id.
-        out["hooks"] = {
+        # The webhook secret itself is never returned — only the URLs that carry the id. Viewers do not
+        # get them: the URL alone can start a deployment.
+        out["hooks"] = None if not at_least(role, "developer") else {
             "generic": f"{base}/api/hooks/deploy/{p['hook_token']}",
             "github": f"{base}/api/hooks/github/{p['hook_token']}",
             "gitlab": f"{base}/api/hooks/gitlab/{p['hook_token']}",
             "secret_set": bool(p["webhook_secret"]),
         }
-        out["hook_url"] = out["hooks"]["generic"]
+        out["hook_url"] = out["hooks"]["generic"] if out["hooks"] else None
         linked = db.execute("SELECT provider, username FROM git_accounts WHERE id = ?",
                             (p["git_account_id"],)).fetchone() if p["git_account_id"] else None
         out["git_account"] = {"provider": linked["provider"], "username": linked["username"]} if linked else None
@@ -373,7 +382,8 @@ def _git_token(db, user, provider):
 def overview():
     db = get_db()
     user = current_user()
-    scope, args = ("", ()) if user["role"] == "admin" else (" WHERE p.owner_id = ?", (user["id"],))
+    from .teams import visible_sql
+    scope, args = ("", ()) if user["role"] == "admin" else (lambda c: (" WHERE " + c[0], c[1]))(visible_sql(user))
     projects = db.execute(f"SELECT p.* FROM projects p{scope} ORDER BY p.updated_at DESC", args).fetchall()
     ids = [p["id"] for p in projects] or [-1]
     q = ",".join("?" * len(ids))
@@ -427,7 +437,9 @@ def list_projects():
     if user["role"] == "admin" and request.args.get("scope") != "mine":
         rows = db.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
     else:
-        rows = db.execute("SELECT * FROM projects WHERE owner_id = ? ORDER BY updated_at DESC", (user["id"],)).fetchall()
+        from .teams import visible_sql
+        cond, args = visible_sql(user)
+        rows = db.execute(f"SELECT p.* FROM projects p WHERE {cond} ORDER BY p.updated_at DESC", args).fetchall()
     return jsonify(projects=[_project_public(p, db) for p in rows])
 
 
@@ -726,7 +738,7 @@ def link_check(slug):
 @bp.delete("/projects/<slug>")
 @login_required
 def delete_project(slug):
-    p = _load_project(slug)
+    p = _load_project(slug, "admin")
     if p is None:
         return err("Project not found.", 404)
     data = request.get_json(silent=True) or {}
@@ -765,7 +777,7 @@ def delete_project(slug):
 @bp.post("/projects/<slug>/hook/rotate")
 @login_required
 def rotate_hook(slug):
-    p = _load_project(slug)
+    p = _load_project(slug, "admin")
     if p is None:
         return err("Project not found.", 404)
     db = get_db()
@@ -778,7 +790,7 @@ def rotate_hook(slug):
 @bp.post("/projects/<slug>/transfer")
 @login_required
 def transfer_project(slug):
-    p = _load_project(slug)
+    p = _load_project(slug, "owner")
     if p is None:
         return err("Project not found.", 404)
     email = str((request.get_json(silent=True) or {}).get("email", "")).strip().lower()
@@ -842,8 +854,10 @@ def all_deployments():
     db = get_db()
     where, args = [], []
     if user["role"] != "admin":
-        where.append("p.owner_id = ?")
-        args.append(user["id"])
+        from .teams import visible_sql
+        cond, cargs = visible_sql(user)
+        where.append(cond)
+        args.extend(cargs)
     status = request.args.get("status")
     if status in ("queued", "building", "ready", "failed", "cancelled"):
         where.append("d.status = ?")
@@ -871,8 +885,8 @@ def _load_deployment(dep_id):
     if d is None:
         return None, None
     p = get_db().execute("SELECT * FROM projects WHERE id = ?", (d["project_id"],)).fetchone()
-    user = current_user()
-    if user["role"] != "admin" and p["owner_id"] != user["id"]:
+    from .teams import at_least, method_need, project_role
+    if not at_least(project_role(get_db(), current_user(), p), method_need()):
         return None, None
     return d, p
 
@@ -1234,7 +1248,7 @@ def list_env(slug):
 @bp.get("/projects/<slug>/env/<int:env_id>/reveal")
 @login_required
 def reveal_env(slug, env_id):
-    p = _load_project(slug)
+    p = _load_project(slug, "developer")
     if p is None:
         return err("Project not found.", 404)
     e = get_db().execute("SELECT * FROM env_vars WHERE id = ? AND project_id = ?", (env_id, p["id"])).fetchone()
@@ -1443,8 +1457,10 @@ def analytics():
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     where, args = "d.created_at >= ?", [since]
     if user["role"] != "admin":
-        where += " AND p.owner_id = ?"
-        args.append(user["id"])
+        from .teams import visible_sql
+        cond, cargs = visible_sql(user)
+        where += " AND " + cond
+        args.extend(cargs)
     slug = request.args.get("project")
     if slug:
         where += " AND p.slug = ?"

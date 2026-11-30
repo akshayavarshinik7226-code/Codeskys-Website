@@ -427,9 +427,9 @@ def err(message, code=400):
     return jsonify(error=message), code
 
 
-def _project(slug):
+def _project(slug, need=None):
     from .projects import _load_project
-    return _load_project(slug)
+    return _load_project(slug, need)
 
 
 def _fn(p, fn_id):
@@ -729,7 +729,7 @@ def replay(slug, fn_id, inv_id):
 @bp.delete("/api/projects/<slug>/functions/<int:fn_id>")
 @login_required
 def delete_function(slug, fn_id):
-    p = _project(slug)
+    p = _project(slug, "admin")
     fn = _fn(p, fn_id)
     if fn is None:
         return err("Function not found.", 404)

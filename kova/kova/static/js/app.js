@@ -1191,6 +1191,8 @@
     let p;
     try { p = (await Api.get("/api/projects/" + slug)).project; }
     catch (e) { if (e.status === 404) return setView(view(emptyState("alert", "Project not found", "This project may have been deleted.", K.btn("Back to projects", { cls: "accent", href: "#/projects" })))); throw e; }
+    // Viewers of a shared project do not get the deploy hook URLs (kova.teams).
+    if (!p.hooks) { const hidden = "Hidden: you have view access"; p.hooks = { github: hidden, gitlab: hidden, generic: hidden, secret_set: false }; }
     K.setCrumbs([{ label: "Projects", href: "#/projects" }, { label: p.name }]);
     const head = el("div", "proj-head");
     head.append(el("span", "", fwLogo(p.framework, "lg")).firstChild);
@@ -1201,7 +1203,9 @@
     const visit = K.btn("Visit Live Site", { cls: "ghost", icon: "external", href: liveNow ? liveHref(p) : undefined });
     if (!liveNow) { visit.disabled = true; visit.title = "Not live yet"; }
     actions.append(visit);
-    if (p.access && p.access.blocked) actions.append(K.btn("Upgrade to continue", { cls: "accent", icon: "bolt", href: "#/billing" }));
+    if (p.shared) actions.append(el("span", "badge", "Shared · " + esc(p.my_role)));
+    if (p.my_role === "viewer") { /* read-only access: no deploy button */ }
+    else if (p.access && p.access.blocked) actions.append(K.btn("Upgrade to continue", { cls: "accent", icon: "bolt", href: "#/billing" }));
     else actions.append(K.btn(p.source_type === "upload" ? "Upload new files" : "Deploy", { cls: "accent", icon: p.source_type === "upload" ? "upload" : "rocket", onClick: () => openDeployModal(p) }));
     const more = el("button", "icon-btn", svg("dots", "sm")); more.onclick = () => projectDetailMenu(more, p); actions.append(more); head.append(actions);
 
@@ -2078,6 +2082,7 @@
     cards.push(await storageCard(p));
     cards.push(await functionsCard(p));
     cards.push(await monitoringCard(p));
+    cards.push(await peopleCard(p));
     cards.push(authorizationCard(p), liveAppCard(p), danger);
     stack.append(...cards);
     body.append(stack);
@@ -2372,6 +2377,56 @@
       } }));
       foot.push(save);
       openModal({ title: f ? "Function " + f.name : "New function", body: b, wide: true, foot });
+    }
+    return card;
+  }
+
+  // People & access (kova.teams): direct project members, invitations and the project's team.
+  async function peopleCard(p) {
+    const card = el("div", "card setting");
+    card.append(el("div", "card-head", "<div><h3>People & access</h3><p>Share this project. Viewers read; developers deploy and change settings; admins also share and delete. Billing and limits stay with the owner.</p></div>"));
+    const body = el("div", "card-pad stack"); card.append(body);
+    let m;
+    try { m = await Api.get("/api/projects/" + p.slug + "/members"); } catch (e) { body.append(el("div", "muted", esc(e.message))); return card; }
+    const canManage = m.my_role === "owner" || m.my_role === "admin";
+    const roleSel = (cur) => { const s = el("select", "select"); ["viewer", "developer"].concat(m.my_role === "owner" ? ["admin"] : []).forEach((r) => { const o = el("option"); o.value = r; o.textContent = cap(r); o.selected = r === cur; s.append(o); }); return s; };
+    if (m.owner) body.append(el("div", "row", "<div style='flex:1'><b>" + esc(m.owner.name) + "</b> <span class='muted small'>" + esc(m.owner.email) + "</span></div><span class='badge accent'>Owner</span>"));
+    m.members.forEach((u) => {
+      const row = el("div", "row"); const who = el("div", "", "<b>" + esc(u.name) + "</b> <span class='muted small'>" + esc(u.email) + "</span>"); who.style.flex = "1"; row.append(who);
+      if (canManage && u.id !== State.user.id && (u.role !== "admin" || m.my_role === "owner")) {
+        const s = roleSel(u.role); s.onchange = async () => { try { await Api.patch("/api/projects/" + p.slug + "/members/" + u.id, { role: s.value }); toast("Role changed"); } catch (e) { toast(e.message, "error"); } };
+        row.append(s);
+        row.append(K.btn("Remove", { cls: "sm danger-ghost", onClick: () => confirmModal({ title: "Remove " + u.name + "?", desc: "Their access ends immediately.", confirmLabel: "Remove", danger: true, onConfirm: async () => { await Api.del("/api/projects/" + p.slug + "/members/" + u.id); toast("Removed"); K.render(); } }) }));
+      } else {
+        row.append(el("span", "badge", esc(cap(u.role))));
+        if (u.id === State.user.id) row.append(K.btn("Leave", { cls: "sm danger-ghost", onClick: () => confirmModal({ title: "Leave this project?", desc: "You lose access immediately.", confirmLabel: "Leave", danger: true, onConfirm: async () => { await Api.del("/api/projects/" + p.slug + "/members/" + u.id); go("#/projects"); } }) }));
+      }
+      body.append(row);
+    });
+    if (m.team) body.append(el("div", "muted small", "Also shared with everyone in the team <b>" + esc(m.team.name) + "</b> (by their team role)."));
+    m.invitations.forEach((i) => {
+      const row = el("div", "row", "<div style='flex:1'>" + esc(i.email) + " <span class='muted small'>invited as " + esc(i.role) + " · expires " + esc(i.expires_at.slice(0, 10)) + "</span></div>");
+      row.append(K.btn("Revoke", { cls: "sm ghost", onClick: async () => { await Api.del("/api/projects/" + p.slug + "/invites/" + i.id); K.render(); } }));
+      body.append(row);
+    });
+    if (canManage) {
+      const f = el("div", "row"); const email = el("input", "input"); email.type = "email"; email.placeholder = "name@example.com"; email.style.flex = "1";
+      const r = roleSel("developer");
+      f.append(email, r, K.btn("Invite", { cls: "accent sm", icon: "plus", onClick: async () => {
+        try { const res = await Api.post("/api/projects/" + p.slug + "/members", { email: email.value.trim(), role: r.value });
+          showSecret("Invitation created", "Send this link if the email does not arrive. Only " + res.invitation.email + " can accept it, within " + res.invitation.expires_in_days + " days.", res.invitation.link); }
+        catch (e) { toast(e.message, "error"); } } }));
+      body.append(f, el("div", "muted small", "Your plan allows " + m.member_limit + " people besides the owner."));
+    }
+    if (m.my_role === "owner") {
+      let teams = [];
+      try { teams = (await Api.get("/api/teams")).teams.filter((t) => t.my_role === "owner" || t.my_role === "admin"); } catch (_e) { /* none */ }
+      const tf = el("div", "row"); tf.append(el("span", "", "Team"));
+      const ts = el("select", "select"); ts.innerHTML = "<option value=''>No team</option>" + teams.map((t) => "<option value='" + t.id + "'" + (m.team && m.team.id === t.id ? " selected" : "") + ">" + esc(t.name) + "</option>").join("");
+      ts.onchange = async () => { try { await Api.post("/api/projects/" + p.slug + "/team", { team_id: ts.value ? Number(ts.value) : null }); toast("Saved"); K.render(); } catch (e) { toast(e.message, "error"); } };
+      const link = el("a", "link small", "Manage teams"); link.href = "#/settings?s=teams";
+      tf.append(ts, link);
+      body.append(tf);
     }
     return card;
   }
@@ -2830,7 +2885,7 @@
     const layout = el("div", "layout-side");
     const nav = el("div", "subnav");
     [["account", "Account"], ["git", "Git accounts"], ["security", "Security"], ["tokens", "API tokens"],
-     ["appearance", "Appearance"]].forEach(([id, label]) => {
+     ["teams", "Teams"], ["appearance", "Appearance"]].forEach(([id, label]) => {
       const a = el("a", (params.s || "account") === id ? "on" : "", label); a.href = "#/settings?s=" + id; nav.append(a);
     });
     const main = el("div", "stack");
@@ -2929,11 +2984,69 @@
     lt.onclick = () => { applyTheme("light"); lt.classList.add("on"); dk.classList.remove("on"); };
     themeSeg.append(dk, lt); apb.append(themeSeg); ap.append(apb);
 
-    main.append(acc.card, git, sec.card, tk, ap);
+    main.append(acc.card, git, sec.card, tk, await teamsCard(), ap);
     layout.append(nav, main);
     setView(view(head, layout));
     const target = params.s && document.getElementById(params.s);
     if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+  // Teams (kova.teams): invitations waiting for this account, teams, members and invitations.
+  async function teamsCard() {
+    const card = el("div", "card setting"); card.id = "teams";
+    const head = el("div", "card-head", "<div><h3>Teams</h3><p>Group people and share projects with them. A project joins a team from its settings.</p></div><div class='actions'></div>");
+    card.append(head);
+    const body = el("div", "card-pad stack"); card.append(body);
+    $(".actions", head).append(K.btn("New team", { cls: "accent", icon: "plus", onClick: () => {
+      const b = el("div"); const f = inputField("Team name", "", "Capstone group A"); b.append(f.field);
+      confirmModal({ title: "New team", body: b, confirmLabel: "Create", onConfirm: async () => { await Api.post("/api/teams", { name: f.input.value.trim() }); toast("Team created"); K.render(); } });
+    } }));
+    let inv, tl;
+    try { [inv, tl] = await Promise.all([Api.get("/api/invites"), Api.get("/api/teams")]); }
+    catch (e) { body.append(el("div", "muted", esc(e.message))); return card; }
+    inv.invitations.forEach((i) => {
+      const row = el("div", "callout info", "<div style='flex:1'><b>" + esc(i.invited_by || "Someone") + "</b> invited you to " + (i.team ? "the team <b>" + esc(i.team) + "</b>" : "the project <b>" + esc(i.project) + "</b>") + " as " + esc(i.role) + ".</div>");
+      row.append(K.btn("Accept", { cls: "accent sm", onClick: async () => { await Api.post("/api/invites/" + i.id + "/accept"); toast("Joined"); K.render(); } }),
+        K.btn("Decline", { cls: "ghost sm", onClick: async () => { await Api.post("/api/invites/" + i.id + "/decline"); K.render(); } }));
+      body.append(row);
+    });
+    if (!tl.teams.length) body.append(el("div", "muted", "You are not in any team yet."));
+    for (const t of tl.teams) {
+      const d = await Api.get("/api/teams/" + t.id);
+      const box = el("div", "card card-pad");
+      const manage = t.my_role === "owner" || t.my_role === "admin";
+      box.append(el("div", "row", "<div style='flex:1'><b>" + esc(t.name) + "</b> <span class='muted small'>" + t.members + " members · " + t.projects + " projects · you are " + esc(t.my_role) + "</span></div>"));
+      d.members.forEach((u) => {
+        const row = el("div", "row small", "<div style='flex:1'>" + esc(u.name) + " <span class='muted'>" + esc(u.email) + "</span></div><span class='badge'>" + esc(cap(u.role)) + "</span>");
+        if (u.role !== "owner" && (u.id === State.user.id || (manage && (u.role !== "admin" || t.my_role === "owner")))) {
+          row.append(K.btn(u.id === State.user.id ? "Leave" : "Remove", { cls: "sm danger-ghost", onClick: async () => { try { await Api.del("/api/teams/" + t.id + "/members/" + u.id); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+        }
+        box.append(row);
+      });
+      d.invitations.forEach((i) => {
+        const row = el("div", "row small", "<div style='flex:1'>" + esc(i.email) + " <span class='muted'>invited as " + esc(i.role) + "</span></div>");
+        row.append(K.btn("Revoke", { cls: "sm ghost", onClick: async () => { await Api.del("/api/teams/" + t.id + "/invites/" + i.id); K.render(); } }));
+        box.append(row);
+      });
+      if (d.projects.length) box.append(el("div", "muted small", "Projects: " + d.projects.map((x) => "<a class='link' href='#/projects/" + esc(x.slug) + "'>" + esc(x.name) + "</a>").join(", ")));
+      if (manage) {
+        const f = el("div", "row"); const email = el("input", "input"); email.type = "email"; email.placeholder = "name@example.com"; email.style.flex = "1";
+        const r = el("select", "select"); ["viewer", "developer"].concat(t.my_role === "owner" ? ["admin"] : []).forEach((x) => { const o = el("option"); o.value = x; o.textContent = cap(x); o.selected = x === "developer"; r.append(o); });
+        f.append(email, r, K.btn("Invite", { cls: "sm", icon: "plus", onClick: async () => {
+          try { const res = await Api.post("/api/teams/" + t.id + "/invites", { email: email.value.trim(), role: r.value });
+            showSecret("Invitation created", "Only " + res.invitation.email + " can accept this link, within " + res.invitation.expires_in_days + " days.", res.invitation.link); }
+          catch (e) { toast(e.message, "error"); } } }));
+        box.append(f, el("div", "muted small", "Plan allows " + d.team.member_limit + " members besides the owner."));
+      }
+      if (t.my_role === "owner") box.append(K.btn("Delete team", { cls: "sm danger-ghost", onClick: () => confirmModal({ title: "Delete " + t.name + "?", desc: "Members lose access to the team's projects. The projects stay with their owners.", confirmLabel: "Delete", danger: true, onConfirm: async () => { await Api.del("/api/teams/" + t.id); K.render(); } }) }));
+      body.append(box);
+    }
+    return card;
+  }
+  // An invitation link from an email: accept it with the signed-in account.
+  K.route("invite/:token", async (a) => {
+    K.setNav("settings");
+    try { await Api.post("/api/invites/accept", { token: a.token }); toast("Invitation accepted"); go("#/projects"); }
+    catch (e) { setView(view(emptyState("alert", "Invitation not accepted", e.message, K.btn("Back to projects", { cls: "accent", href: "#/projects" })))); }
   });
   async function connectGit(pr) {
     if (!pr.configured) {

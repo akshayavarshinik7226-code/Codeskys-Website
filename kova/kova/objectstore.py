@@ -297,9 +297,9 @@ def _public(row) -> dict:
             "objects": row["objects"], "size_checked_at": row["size_checked_at"], "created_at": row["created_at"]}
 
 
-def _project(slug):
+def _project(slug, need=None):
     from .projects import _load_project
-    return _load_project(slug)
+    return _load_project(slug, need)
 
 
 def _row(p, bucket_id):
@@ -404,7 +404,7 @@ def sign(slug, bucket_id):
 @bp.delete("/projects/<slug>/storage/<int:bucket_id>")
 @login_required
 def delete_bucket(slug, bucket_id):
-    row = _row(_project(slug), bucket_id)
+    row = _row(_project(slug, "admin"), bucket_id)
     if row is None:
         return err("Bucket not found.", 404)
     if (request.get_json(silent=True) or {}).get("confirm") != row["bucket"]:

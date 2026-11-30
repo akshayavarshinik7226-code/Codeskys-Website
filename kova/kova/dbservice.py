@@ -632,9 +632,9 @@ def server_health(cfg) -> dict:
     return out
 
 
-def _project(slug):
+def _project(slug, need=None):
     from .projects import _load_project
-    return _load_project(slug)
+    return _load_project(slug, need)
 
 
 def _row(project, db_id):
@@ -712,7 +712,7 @@ def database_usage(slug, db_id):
 @bp.delete("/projects/<slug>/databases/<int:db_id>")
 @login_required
 def delete_database(slug, db_id):
-    p = _project(slug)
+    p = _project(slug, "admin")
     row = _row(p, db_id) if p else None
     if row is None:
         return err("Database not found.", 404)

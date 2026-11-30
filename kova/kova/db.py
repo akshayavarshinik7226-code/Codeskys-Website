@@ -673,6 +673,45 @@ MIGRATIONS = [
         PRIMARY KEY (project_id, hour)
     );
     """,
+    # 20: teams, project sharing and invitations (kova.teams). Additive only: projects without a team
+    # or members behave exactly as before (owner + platform administrators).
+    """
+    CREATE TABLE teams (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE team_members (
+        team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('owner','admin','developer','viewer')),
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (team_id, user_id)
+    );
+    CREATE INDEX idx_team_members_user ON team_members(user_id);
+    CREATE TABLE project_members (
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('admin','developer','viewer')),
+        added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, user_id)
+    );
+    CREATE INDEX idx_project_members_user ON project_members(user_id);
+    CREATE TABLE invitations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+        project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        email TEXT NOT NULL COLLATE NOCASE,
+        role TEXT NOT NULL CHECK (role IN ('admin','developer','viewer')),
+        token_hash TEXT NOT NULL UNIQUE,
+        invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL, expires_at TEXT NOT NULL, accepted_at TEXT, revoked_at TEXT,
+        CHECK ((team_id IS NULL) != (project_id IS NULL))
+    );
+    ALTER TABLE projects ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL;
+    """,
 ]
 
 

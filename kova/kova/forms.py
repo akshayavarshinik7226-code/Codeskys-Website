@@ -20,11 +20,8 @@ def _err(message, code=400):
 
 
 def _project(slug):
-    user = current_user()
-    row = get_db().execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
-    if row is None or (user["role"] != "admin" and row["owner_id"] != user["id"]):
-        return None
-    return row
+    from .projects import _load_project
+    return _load_project(slug)
 
 
 def _form_public(row):
