@@ -742,6 +742,50 @@ MIGRATIONS = [
     CREATE INDEX idx_form_attachments ON form_attachments(submission_id);
     CREATE INDEX idx_form_attachments_project ON form_attachments(project_id);
     """,
+    # 23: institutions, cohorts, assignments and verified submissions (kova.institutions). Additive only.
+    """
+    CREATE TABLE institutions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE institution_staff (
+        institution_id INTEGER NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('admin','mentor','reviewer')), added_at TEXT NOT NULL,
+        PRIMARY KEY (institution_id, user_id)
+    );
+    CREATE INDEX idx_institution_staff_user ON institution_staff(user_id);
+    CREATE TABLE cohorts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        institution_id INTEGER NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, starts_at TEXT, ends_at TEXT, plan TEXT, created_at TEXT NOT NULL
+    );
+    CREATE TABLE cohort_students (
+        cohort_id INTEGER NOT NULL REFERENCES cohorts(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        added_at TEXT NOT NULL, PRIMARY KEY (cohort_id, user_id)
+    );
+    CREATE INDEX idx_cohort_students_user ON cohort_students(user_id);
+    CREATE TABLE assignments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cohort_id INTEGER NOT NULL REFERENCES cohorts(id) ON DELETE CASCADE,
+        title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', starter_repo_url TEXT, due_at TEXT,
+        requirements_json TEXT NOT NULL DEFAULT '{}', created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE assignment_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        assignment_id INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('verified','failed')), late INTEGER NOT NULL DEFAULT 0,
+        live_url TEXT, commit_sha TEXT, verification_json TEXT NOT NULL DEFAULT '{}', submitted_at TEXT NOT NULL,
+        review_state TEXT CHECK (review_state IN ('approved','changes_requested')), grade TEXT, review_note TEXT,
+        reviewer_id INTEGER REFERENCES users(id) ON DELETE SET NULL, reviewed_at TEXT,
+        UNIQUE (assignment_id, user_id)
+    );
+    CREATE INDEX idx_assignment_submissions_project ON assignment_submissions(project_id);
+    """,
 ]
 
 

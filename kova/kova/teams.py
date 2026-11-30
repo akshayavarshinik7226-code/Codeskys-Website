@@ -65,6 +65,10 @@ def project_role(db, user, project) -> str | None:
         if row:
             r = "admin" if row["role"] == "owner" else row["role"]       # team owner is admin of team projects
             best = r if best is None or RANK[r] > RANK[best] else best
+    if best is None:
+        from .institutions import reviews_project
+        if reviews_project(db, user["id"], project["id"]):
+            best = "viewer"                     # staff of an institution the project was submitted to
     return best
 
 

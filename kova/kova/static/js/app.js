@@ -299,6 +299,14 @@
     };
     mk(NAV);
     mk(NAV_MANAGE, "Manage");
+    // "Learning" only for people in a cohort or on an institution's staff (kova.institutions).
+    Promise.all([Api.get("/api/my/assignments"), Api.get("/api/institutions")]).then(([m, i]) => {
+      if (!m.assignments.length && !i.institutions.length) return;
+      const navs = s.querySelectorAll("nav.nav"); const last = navs[navs.length - 1];
+      if (!last || $("#nav-learning", s)) return;
+      const a = el("a", currentNav === "learning" ? "active" : "", svg("book", "sm") + "<span>Learning</span>"); a.id = "nav-learning"; a.href = "#/learning";
+      last.append(a);
+    }).catch(() => {});
     // Administrators see how many UPI payments are waiting for approval.
     if (State.user.role === "admin") {
       Api.get("/api/admin/upi?status=submitted").then((r) => {
@@ -2618,6 +2626,115 @@
   function inputField(label, val, placeholder) { const field = el("div", "field"); field.innerHTML = "<label>" + esc(label) + "</label>"; const input = el("input", "input mono"); input.value = val || ""; if (placeholder) input.placeholder = placeholder; field.append(input); return { field, input }; }
   function toggleRow(title, desc, on) { const row = el("div", "row"); row.style.padding = "8px 0"; row.innerHTML = "<div style='flex:1'><b>" + esc(title) + "</b><div class='muted small'>" + esc(desc) + "</div></div>"; const lab = el("label", "switch"); const input = el("input"); input.type = "checkbox"; input.checked = !!on; lab.append(input, el("span")); row.append(lab); return { row, input }; }
   function copyBox(text) { const box = el("div", "copy"); box.append(el("span", "", esc(text))); const b = el("button", "", svg("copy", "sm")); b.onclick = () => navigator.clipboard.writeText(text).then(() => toast("Copied")); box.append(b); return box; }
+
+  // ---------------------------------------------------------------- LEARNING (kova.institutions)
+  // Students: assignments of their cohorts and verified submissions. Staff: cohorts, CSV onboarding,
+  // assignments, submissions, reviews and reports. Shown only to people who are in a cohort or on staff.
+  K.route("learning", async (_a, params) => {
+    K.setNav("learning"); skeletonPage();
+    const [mine, inst] = await Promise.all([Api.get("/api/my/assignments"), Api.get("/api/institutions")]);
+    K.setNav("learning");
+    K.setCrumbs([{ label: "Learning" }]);
+    const head = K.pageHead("Learning", "Assignments, submissions and cohorts.");
+    const body = el("div", "stack");
+    setView(view(head, body));
+    if (mine.assignments.length) {
+      const projects = (await Api.get("/api/projects")).projects.filter((x) => !x.shared);
+      const card = el("div", "card");
+      card.append(el("div", "card-head", "<div><h3>My assignments</h3><p>Submit one of your live projects. Codeskys checks it automatically and your reviewers see it read-only.</p></div>"));
+      mine.assignments.forEach((a) => {
+        const row = el("div", "card-pad"); row.style.borderTop = "1px solid var(--line)";
+        const s = a.submission;
+        row.innerHTML = "<b>" + esc(a.title) + "</b> <span class='muted small'>" + esc(a.institution) + " · " + esc(a.cohort) + (a.due_at ? " · due " + esc(dateTime(a.due_at)) : "") + "</span>" +
+          (a.description ? "<p class='small'>" + esc(a.description) + "</p>" : "") +
+          (a.starter_repo_url ? "<div class='small'>Starter: <a class='link' href='#/new?repo=" + encodeURIComponent(a.starter_repo_url) + "'>" + esc(a.starter_repo_url) + "</a></div>" : "") +
+          (s ? "<div class='small' style='margin-top:6px'>Submitted <b>" + esc(s.project_slug) + "</b> · <span class='badge " + (s.status === "verified" ? "ok" : "bad") + "'>" + esc(s.status) + "</span>" + (s.late ? " <span class='badge warn'>late</span>" : "") +
+            (s.review ? " · review: <b>" + esc(s.review.state.replace("_", " ")) + "</b>" + (s.review.grade ? " (" + esc(s.review.grade) + ")" : "") + (s.review.note ? " — " + esc(s.review.note) : "") : "") + "</div>" +
+            "<ul class='small muted'>" + Object.entries(s.verification.checks).map(([k, c]) => "<li>" + (c.ok ? "✓" : "✗") + " " + esc(k.replace("_", " ")) + (c.required ? "" : " (info)") + ": " + esc(c.detail || "") + "</li>").join("") + "</ul>" : "");
+        if (!s || !s.review || s.review.state !== "approved") {
+          const f = el("div", "row"); const sel = el("select", "select");
+          sel.innerHTML = projects.map((x) => "<option value='" + esc(x.slug) + "'>" + esc(x.name) + "</option>").join("") || "<option value=''>No projects yet</option>";
+          f.append(sel, K.btn(s ? "Submit again" : "Submit", { cls: "accent sm", onClick: async () => {
+            try { const r = await Api.post("/api/assignments/" + a.id + "/submit", { project: sel.value }); toast(r.submission.status === "verified" ? "Submitted and verified" : "Submitted — some checks failed", r.submission.status === "verified" ? undefined : "error"); K.render(); }
+            catch (e) { toast(e.message, "error"); } } }));
+          row.append(f);
+        }
+        card.append(row);
+      });
+      body.append(card);
+    }
+    for (const i of inst.institutions) {
+      const d = await Api.get("/api/institutions/" + i.id);
+      const card = el("div", "card");
+      const h = el("div", "card-head", "<div><h3>" + esc(i.name) + "</h3><p>You are " + esc(i.my_role) + " · " + d.staff.length + " staff · " + d.cohorts.length + " cohorts</p></div><div class='actions'></div>");
+      card.append(h);
+      if (i.my_role === "admin") $(".actions", h).append(K.btn("New cohort", { cls: "sm accent", icon: "plus", onClick: () => {
+        const b = el("div"); const n = inputField("Name", "", "Batch 2026"); const st = inputField("Starts (YYYY-MM-DD)", ""); const en = inputField("Ends (YYYY-MM-DD)", "");
+        b.append(n.field, st.field, en.field);
+        confirmModal({ title: "New cohort", body: b, confirmLabel: "Create", onConfirm: async () => { await Api.post("/api/institutions/" + i.id + "/cohorts", { name: n.input.value, starts_at: st.input.value, ends_at: en.input.value }); K.render(); } });
+      } }), K.btn("Add staff", { cls: "sm ghost", icon: "plus", onClick: () => {
+        const b = el("div"); const em = inputField("Email of an existing account", ""); const r = el("select", "select"); r.innerHTML = "<option>reviewer</option><option>mentor</option><option>admin</option>"; b.append(em.field, r);
+        confirmModal({ title: "Add staff", body: b, confirmLabel: "Add", onConfirm: async () => { await Api.post("/api/institutions/" + i.id + "/staff", { email: em.input.value.trim(), role: r.value }); K.render(); } });
+      } }));
+      const pad = el("div", "card-pad stack"); card.append(pad);
+      pad.append(el("div", "muted small", "Staff: " + d.staff.map((s) => esc(s.name) + " (" + esc(s.role) + ")").join(", ")));
+      for (const c of d.cohorts) {
+        const box = el("div", "card card-pad");
+        box.append(el("div", "row", "<div style='flex:1'><b>" + esc(c.name) + "</b> <span class='muted small'>" + c.students + " students · " + c.assignments + " assignments" + (c.plan ? " · plan " + esc(c.plan) + " until " + esc((c.ends_at || "").slice(0, 10)) : "") + "</span></div>"));
+        const acts = el("div", "row");
+        const rep = el("a", "btn sm ghost", "Report (CSV)"); rep.href = "/api/cohorts/" + c.id + "/report.csv"; acts.append(rep);
+        if (i.my_role === "admin") acts.append(K.btn("Import students (CSV)", { cls: "sm ghost", icon: "upload", onClick: () => {
+          const b = el("div"); b.append(el("p", "muted small", "A header row with an <code>email</code> column and optionally <code>name</code>. New accounts get a temporary password, shown once. Up to 1,000 rows per file."));
+          const ta = el("textarea", "input mono"); ta.rows = 8; ta.placeholder = "name,email\nAsha Rao,asha@example.edu"; b.append(ta);
+          const file = el("input"); file.type = "file"; file.accept = ".csv,text/csv"; file.onchange = async () => { ta.value = await file.files[0].text(); }; b.append(file);
+          confirmModal({ title: "Import students into " + c.name, body: b, confirmLabel: "Import", onConfirm: async () => {
+            const r = await Api.post("/api/cohorts/" + c.id + "/students/import", { csv: ta.value });
+            toast(r.added + " added, " + r.created.length + " new accounts, " + r.skipped.length + " skipped");
+            if (r.created.length) showSecret("New accounts", "Share each temporary password with its student. They are not shown again.", r.created.map((x) => x.email + "," + x.temporary_password).join("\n"));
+            else K.render();
+          } });
+        } }));
+        if (i.my_role === "admin" || i.my_role === "mentor") acts.append(K.btn("New assignment", { cls: "sm ghost", icon: "plus", onClick: () => {
+          const b = el("div"); const t = inputField("Title", ""); const ds = inputField("Description", ""); const sr = inputField("Starter repository (https://…)", ""); const du = inputField("Due (YYYY-MM-DD or with time)", "");
+          const g = mkCheck("Require a Git repository and commit", false);
+          b.append(t.field, ds.field, sr.field, du.field, g.wrap);
+          confirmModal({ title: "New assignment", body: b, confirmLabel: "Create", onConfirm: async () => { await Api.post("/api/cohorts/" + c.id + "/assignments", { title: t.input.value, description: ds.input.value, starter_repo_url: sr.input.value.trim(), due_at: du.input.value, require_git: g.input.checked }); K.render(); } });
+        } }));
+        box.append(acts);
+        const cd = await Api.get("/api/cohorts/" + c.id);
+        cd.assignments.forEach((a) => {
+          const r = el("div", "row small", "<div style='flex:1'>" + esc(a.title) + " <span class='muted'>" + a.submitted + " submitted" + (a.due_at ? " · due " + esc(a.due_at.slice(0, 10)) : "") + "</span></div>");
+          r.append(K.btn("Submissions", { cls: "sm ghost", onClick: () => go("#/learning/assignments/" + a.id) }));
+          box.append(r);
+        });
+        pad.append(box);
+      }
+      body.append(card);
+    }
+    if (!mine.assignments.length && !inst.institutions.length) body.append(emptyState("info", "Nothing here yet", "When your institution adds you to a cohort, its assignments appear here."));
+  });
+  K.route("learning/assignments/:id", async (a) => {
+    K.setNav("learning"); skeletonPage();
+    const d = await Api.get("/api/assignments/" + a.id + "/submissions");
+    K.setNav("learning");
+    K.setCrumbs([{ label: "Learning", href: "#/learning" }, { label: d.assignment.title }]);
+    const actions = d.my_role === "reviewer" ? [] : [K.btn("Re-check all", { cls: "ghost", icon: "refresh", onClick: async () => { const r = await Api.post("/api/assignments/" + a.id + "/reverify"); toast(r.rechecked + " re-checked"); K.render(); } })];
+    const head = K.pageHead(d.assignment.title, d.submissions.length + " submissions", actions);
+    const card = el("div", "card");
+    if (!d.submissions.length) card.append(el("div", "card-pad muted", "No submissions yet."));
+    d.submissions.forEach((s) => {
+      const row = el("div", "card-pad"); row.style.borderTop = "1px solid var(--line)";
+      row.innerHTML = "<b>" + esc(s.student.name) + "</b> <span class='muted small'>" + esc(s.student.email) + " · " + esc(dateTime(s.submitted_at)) + "</span> <span class='badge " + (s.status === "verified" ? "ok" : "bad") + "'>" + esc(s.status) + "</span>" + (s.late ? " <span class='badge warn'>late</span>" : "") +
+        "<div class='small'>Project <a class='link' href='#/projects/" + esc(s.project.slug) + "'>" + esc(s.project.name) + "</a>" + (s.live_url ? " · <a class='link' target='_blank' rel='noopener' href='" + esc(s.live_url) + "'>live</a>" : "") + (s.commit_sha ? " · commit <code>" + esc(s.commit_sha.slice(0, 7)) + "</code>" : "") + "</div>" +
+        "<ul class='small muted'>" + Object.entries(s.verification.checks).map(([k, c]) => "<li>" + (c.ok ? "✓" : "✗") + " " + esc(k.replace("_", " ")) + ": " + esc(c.detail || "") + "</li>").join("") + "</ul>" +
+        (s.review ? "<div class='small'>Review: <b>" + esc(s.review.state.replace("_", " ")) + "</b>" + (s.review.grade ? " · " + esc(s.review.grade) : "") + (s.review.note ? " — " + esc(s.review.note) : "") + "</div>" : "");
+      const f = el("div", "row"); const st = el("select", "select"); st.innerHTML = "<option value='approved'>Approve</option><option value='changes_requested'>Request changes</option>";
+      const gr = el("input", "input"); gr.placeholder = "Grade"; gr.style.maxWidth = "90px"; const nt = el("input", "input"); nt.placeholder = "Note to the student"; nt.style.flex = "1";
+      f.append(st, gr, nt, K.btn("Save review", { cls: "sm accent", onClick: async () => { try { await Api.post("/api/submissions/" + s.id + "/review", { state: st.value, grade: gr.value, note: nt.value }); toast("Saved"); K.render(); } catch (e) { toast(e.message, "error"); } } }));
+      row.append(f); card.append(row);
+    });
+    setView(view(head, card));
+  });
 
   // ---------------------------------------------------------------- GLOBAL DEPLOYMENTS
   K.route("deployments", async (_a, params) => {
