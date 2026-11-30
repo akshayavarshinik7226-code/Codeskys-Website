@@ -51,3 +51,35 @@ The sandbox used for this work measured 2 cores / 7.8 GB → 1 build, 12 apps at
 * Scaling cost is driven by RAM for container apps. Compare current VPS prices from your provider
   for 8 GB and 16 GB plans; prices change, so they are not quoted here.
 * Bandwidth: check the VPS plan's transfer allowance against expected site traffic.
+
+## V4 additions (30 Nov 2026) — what the new services cost to run
+
+All memory figures are the `mem_limit` defaults in the compose files (overridable by the variable shown), **not measurements on the VPS** (none of these
+services runs there yet). Every service is optional and starts only when its compose profile is enabled.
+
+| Service | Memory limit in its compose file | Disk | Scales with |
+|---|---|---|---|
+| Shared PostgreSQL 16 + pgvector (`infra/dbservice`, profile `postgres`) | 512 MB (`PG_MEMORY`) | per-tenant quota (`KOVA_DBSERVICE_QUOTA_MB`) × tenants | databases created, not students |
+| Shared MariaDB / MySQL (profile `mysql`) | 512 MB (`MYSQL_MEMORY`) | same | same |
+| Shared Redis 7 (profile `redis`) | 384 MB (`REDIS_MEMORY`) | AOF | keys |
+| Shared MongoDB 7 (profile `mongo`) | 768 MB (`MONGO_MEMORY`) | same quota rule | same |
+| Garage object storage (`infra/storage`) | 256 MB (`GARAGE_MEMORY`) | bucket quotas | stored bytes |
+| Function runner (`infra/functions`) | runner ~50 MB + one container per running invocation (32 MB up to the plan cap: 128 MB free, 512 MB pro, 1024 MB team) | none | concurrent invocations (per-function limit) |
+| Metrics collector (`infra/metrics`) | < 30 MB (one `docker stats` per minute) | none | containers |
+| Website additions (monitoring sweep, image/compression cache) | in the website process | site cache ≈ sum of compressed text + image variants of **current** deployments only (old ones are swept) | live uploaded sites |
+
+### 20,000 registered students
+
+Registration costs a database row; what costs resources is **concurrent activity**. With the V4 limits:
+
+* Builds are admission-controlled per owner (free plan: 1 at a time, 300 build minutes / 30 days); the
+  server-wide build limit is still the `concurrent_builds` estimate above.
+* Free projects live 24 hours, so running containers ≈ students who deployed in the last day, not
+  registered students. Size the VPS from the Server & capacity page using that number.
+* Uptime probes: one GET per live deployment per 5 minutes (e.g. 2,000 live apps ≈ 7 requests/s from the
+  website, 8 in parallel, 10 s timeout) — raise `KOVA_MONITOR_INTERVAL` if that is too much.
+* Bulk onboarding: 1,000 students per CSV call; each new account costs one password hash (tens of ms),
+  so 20,000 accounts are about 20 calls of under a minute each. **Not timed on the VPS.**
+* The control plane is one SQLite database; the new tables are indexed on their lookup columns
+  (memberships, submissions, metrics by project and time). No load test has been run: see
+  `REMAINING_REQUIREMENTS.md`.

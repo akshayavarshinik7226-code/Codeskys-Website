@@ -1,201 +1,366 @@
-# Codeskys platform upgrade V3 — implementation tracker
+# Codeskys platform upgrade V4 — implementation tracker
 
-Branch `feature/platform-upgrade-v3`, started 28 Nov 2026 from `feature/coolify-integration` @ `cdc9229`
-plus the uncommitted live tree (committed as `b0d2ec3` "Baseline the live local tree").
-**This file is the resume point.** The V2 tracker it replaces is in git history (`v2/platform-upgrade-v2:kova/docs/UPGRADE_TRACKER.md`).
+Branch `feature/platform-upgrade-v4` (local only, never pushed). V3 history (V2 merge reconciliation, the
+12 merge fixes, V3 security fixes) is in git: `git show f021b40:kova/docs/UPGRADE_TRACKER.md`.
+**This file is the resume point.**
 
-Status words (only these are used): IMPLEMENTED AND VERIFIED · IMPLEMENTED BUT NOT LIVE VERIFIED ·
-PARTIALLY IMPLEMENTED · BLOCKED BY INFRASTRUCTURE · BLOCKED BY EXTERNAL CONFIGURATION · NOT IMPLEMENTED.
-"Verified" here means automated tests ran and passed on this machine (Windows 11, Python 3.11.9) unless a
-live run is named. No VPS, container, DNS, payment or production data was touched in V3.
+Status words (only these): IMPLEMENTED AND VERIFIED · IMPLEMENTED BUT NOT LIVE VERIFIED · PARTIALLY
+IMPLEMENTED · NOT IMPLEMENTED · BLOCKED BY INFRASTRUCTURE · BLOCKED BY EXTERNAL CONFIGURATION.
+
+* **VERIFIED** = automated tests ran and passed on this machine (Windows 11, Python 3.11.9, Docker Desktop
+  29.8) — against real servers where the row says so. It never means "verified in production":
+  **nothing in V3 or V4 has been released; no VPS, DNS, payment or production data was touched.**
+* **NOT LIVE VERIFIED** = code and unit tests exist, but the real dependency (VPS, Coolify, browser,
+  external provider) has not been exercised.
 
 ## Continuation point (read first)
 
-* **Done:** Phase 1 (V2 recovered and merged into the live tree, every conflict reconciled; see below),
-  part of Phase 3 (DNS-rebinding fix for outgoing webhooks; cross-platform CLI/metrics bugs).
-* **Next, in order:**
-  1. Browser check of the merged dashboard (import → analyse button → deploy → failed-deploy diagnosis card →
-     settings → outgoing webhooks → tokens) — required by the owner's UX rule before any release.
-     **Backend half done 28 Nov:** `scratchpad/ux_api_smoke.py` drove every API these screens call against a
-     local server (throwaway instance): 25/25 passed. The visual check is still open — the Claude in Chrome
-     extension was not connected.
-  2. ~~Phase 8 rules on live uploads~~ done (`uploads.site_rules`, test_upload_rules). Retire the V2 artifact store
-     (`statichost` publisher) once nothing needs it.
-  3. Phase 4: GitLab/Bitbucket builds are allowed by `composegen.is_pinned_context` but have never been run
-     on the build server — one staging run per provider before the UI may claim them.
-  4. Docker address-pool fix (`default-address-pools`, see memory/GitHub-import incident) — owner approval.
-* Not started in V3: §15–§22, §26–§31, §36 additions, §38–§53 beyond what pre-existed (table below).
+**Next task, exactly:** §9 CI/CD — a documented `codeskys.yml` (stages: install, test, build, scan,
+deploy; variables; secrets by reference; approval gate) parsed and validated by a new `kova/pipelines.py`,
+with stages run **inside the existing build path** (Coolify build or the function-runner style isolated
+container), never in the website process. Then §12 AI gateway (disabled until a provider is
+configured; OpenAI-compatible local endpoint first), then §10 Python/JS SDKs generated from
+`docs/openapi.json` (add the V4 routes to it first).
 
-## Phase 1 — V2 recovery and verification (IMPLEMENTED AND VERIFIED)
+Owner-gated, in order: visual browser check of every new screen (Chrome extension was not connected in
+V3/V4) → staging image of this branch → migrations 14–24 on a **copy** of production `kova.db` →
+website + gateway release (the gateway carries the V3 build-context fix). Infrastructure steps that need
+approval are listed in `REMAINING_REQUIREMENTS.md`.
 
-V2 artefacts: `Downloads/codeskys-upgrade-v2.bundle` (head `1aef95c`, base `690bd96` = `origin/main`),
-`.patch` (same 7 commits) and `codeskys-kova-v2.zip`. Imported **once**, from the bundle, as
-`refs/remotes/v2/platform-upgrade-v2`, merged with `--no-ff`. The patch was not applied (same content).
+## Session log
 
-**Key finding: V2 was built on `origin/main`, eight commits and the whole uncommitted live tree behind
-production.** A plain merge would have broken production. Reconciliation made:
-
-| # | Problem found in the V2 merge | Resolution |
+| Date | Commit | What |
 |---|---|---|
-| 1 | Both sides added a migration **7** (V2: webhooks/metrics/`projects.source`; live: `source_type`, then 8–13). Production is at schema 13; the textual merge put V2's script at position 7 and shifted live 7–13. | V2's migration is now **14**, appended after the live 13; its duplicate `projects.source` column is dropped and V2 code reads the live `source_type`. `tests/test_migration_v14.py` upgrades a schema-13 database and checks 1–13 are unchanged. |
-| 2 | Two ZIP systems register the **same routes** `POST /api/projects/upload` and `/api/projects/<slug>/upload` (live `uploads.py`, which also builds runnable apps, vs V2 `statichost.py`, static only). | Live routes kept; V2's two routes removed. `statichost` keeps its publisher/server and `POST /api/upload/inspect`. |
-| 3 | Both use provider `"static"`: V2's `/sites/<slug>/`, promote check and separate-domain host would have intercepted **live** uploaded sites (404 / "removed by retention"). | V2 paths only act on deployments with an `artifact_digest`. Test `test_live_uploads_are_never_routed_to_the_artifact_engine`. |
-| 4 | V2 capped every request body at `UPLOAD_MAX_MB` (50 MB); live uploads allow 100 MB. A second 413 handler overrode the live message. | Cap = max of both limits (live config already sets 105 MB, kept); V2's 413 handler removed. |
-| 5 | V2's inspector wrote scratch files into `instance/uploads` — the live sites folder its sweeper cleans. | V2 scratch moved to `instance/artifact-uploads` (`KOVA_UPLOAD_DIR`). |
-| 6 | **JS:** V2's `renderUpload` and `openUploadModal` were later in `app.js` than the live ones, so they would silently replace the live upload screen and "Upload new files" dialog. A duplicate `tab === "upload"` branch. | V2 copies removed; duplicate-name check now finds only the nested helpers that already existed in live. |
-| 7 | V2's analyzer told students Laravel, PHP, Spring Boot and notebooks have "no build preset — add a Dockerfile", and that compose "extra services are not started" — false on the live tree. It also emitted a `vite` preset that does not exist. | The analyzer now takes the framework from the live `projectscan.choose` (the E2E-verified engine) and adds its metadata around it; plain Vite → `react` as live does. Fixtures for all 22 live presets. |
-| 8 | V2's import screen ran the analysis automatically and copied its commands into the form, which posts them as the student's own settings — bypassing the live "Automatic" detection/auto-settings (the same bug class fixed on 18 Nov with `own_settings`). It also used ~40 GitHub API calls per import (shared 60/h server allowance). | Analysis is an opt-in "Analyse the whole repository" button, read-only; "Use this folder" sets only the root directory. |
-| 9 | V2's import texts claimed GitLab/Bitbucket builds and changed the private-repo note — never run live. | Live wording restored. |
-| 10 | Project delete removed only live upload files. | Also removes V2 artifacts. |
-| 11 | `resolve_commit` signatures differed (`exact=` live, `required=` V2). | Live semantics kept, V2's provider-aware lookup added (GitLab commits are no longer looked up on GitHub). |
-| 12 | V2 log/diagnosis endpoints returned raw text to students; live policy is `security.for_student()`. | `/logs`, `/diagnosis` and the deployment's `diagnosis` pass through `for_student` for non-admins. |
+| 29 Nov | `231e08f` | Managed PostgreSQL / pgvector / MySQL on shared servers (migration 15) |
+| 29 Nov | `a436aab` | Managed S3 storage on Garage (16) |
+| 29 Nov | `d02226b` | Functions (17), Redis + MongoDB (18), backups for every engine |
+| 30 Nov | `451faea` | Monitoring, alerts, status page, incidents (19) |
+| 30 Nov | `c542a2d` | Teams, sharing, invitations, roles everywhere (20) |
+| 30 Nov | `6164771` | TOTP two-step sign-in, session records (21) |
+| 30 Nov | `6cfd86e` | Brotli/gzip, image resize + AVIF/WebP, per-deployment cache |
+| 30 Nov | `87ab5c1` | Form attachments, notifications, form.submitted (22) |
+| 30 Nov | `f01cfed` | Institutions, cohorts, assignments, verified submissions (23) |
+| 30 Nov | `0a71593` | Build-minute + concurrency enforcement, alerts, overrides (24) |
+| 30 Nov | `6e7660a` | Platform DR: encrypted verified backup + tested restore |
 
-V2 tests that encoded V2-only behaviour were rewritten to the live behaviour (not deleted silently):
-`test_analyzer` (live presets), `test_cli` (live `/live/<slug>/` URLs; rollback of history is refused by the
-live rule, CLI shows the refusal), `test_static_hosting` (artifact engine tested directly; the removed
-routes' live equivalents are covered by `test_uploads`/`test_upload_builds`), `test_sysmetrics`
-(platform-aware), `test_outhooks` (body cap property).
+## Requirement matrix
 
-### Bugs fixed while verifying V2 (all with tests)
+Grouped by the V4 brief's sections (each maps onto the 65-section specification). One row = one
+measurable requirement. "Impl." = main implementation file(s); "Tests" = test file(s).
 
-* CLI `codeskys env set -p web-app X=1` failed with a usage error on Python < 3.12 (argparse cannot give
-  positionals after an option) — values are now collected (`cli/codeskys.py main`).
-* CLI `deploy` of an upload project crashed (`KeyError: deployment_id`) against the live upload API.
-* **Security (live code):** the build-context checks in `composegen._allowed_context`, the runtime compose
-  and the gateway (`coolifygw`) accepted any `https://github.com/…` string containing `#` — including
-  `a/../b`, `#<sha>:../x`, unpinned `#main` and option-like ` --x`. All three now require
-  `is_pinned_context` (40-hex commit, no empty/`.`/`..` segments). Found by V2's composegen test once both
-  checks met; gateway test `test_github_contexts_must_be_pinned_without_traversal`. Needs a gateway +
-  website release to take effect in production (owner approval).
-* Test isolation: `test_github_app_login` patched the global `requests.post` inside six parallel threads;
-  concurrent `mock.patch` exit can restore the wrong object and leave the mock installed for later tests
-  (it broke the webhook tests in a full run). One patch now wraps all threads.
-* Admin "Server & capacity" crashed on Windows (`os.getloadavg`, `os.statvfs`) — `shutil.disk_usage`,
-  load shown as unavailable; Linux numbers unchanged.
+### §2 Managed databases
 
-## Phase 3 — security (PARTIALLY IMPLEMENTED)
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| PostgreSQL 16 provisioning (db + restricted role per resource) | IMPLEMENTED AND VERIFIED | kova/dbservice.py | test_dbservice RealPostgres vs pgvector/pgvector:pg16, re-run 30 Nov | VPS server not deployed |
+| pgvector | IMPLEMENTED AND VERIFIED | dbservice.py | RealPostgres.test_pgvector, 30 Nov | — |
+| MariaDB 11.4 provisioning | IMPLEMENTED AND VERIFIED | dbservice.py | RealMysql vs mariadb:11.4, 30 Nov | — |
+| MySQL 8 compatibility | IMPLEMENTED AND VERIFIED | dbservice.py | RealMysql vs mysql:8.4, 30 Nov (2 passed) | — |
+| Managed Redis 7 (ACL user, key-prefix isolation) | IMPLEMENTED AND VERIFIED | dbservice.py | test_dbservice_kv RealRedis vs redis:7-alpine, 30 Nov | — |
+| Managed MongoDB 7 | IMPLEMENTED AND VERIFIED | dbservice.py | RealMongo vs mongo:7, 30 Nov | — |
+| Cross-tenant database isolation | IMPLEMENTED AND VERIFIED | dbservice.py | Real*.test_tenants_are_isolated | — |
+| Connection string injected as encrypted env var | IMPLEMENTED AND VERIFIED | dbservice.py | DbServiceApi tests | — |
+| Credential rotation (old password stops working) | IMPLEMENTED AND VERIFIED | dbservice.py | Real*.rotation | — |
+| Storage quota (read-only, suspend at 150 %) | IMPLEMENTED AND VERIFIED | dbservice.py | Real*.quota | — |
+| Connection limits | IMPLEMENTED AND VERIFIED | dbservice.py | MAX_USER_CONNECTIONS / CONNECTION LIMIT asserted | — |
+| Usage history | IMPLEMENTED AND VERIFIED | dbservice.py (migration 18) | test_dbservice_kv | — |
+| Health monitoring | IMPLEMENTED AND VERIFIED | dbservice.server_health, monitor.py component "databases" | test_monitor | — |
+| Automatic cleanup on project delete | IMPLEMENTED AND VERIFIED | dbservice.remove_project | test_project_delete_drops_databases | — |
+| Encrypted backup, verify-by-restore, retention (all engines) | IMPLEMENTED AND VERIFIED | infra/dbservice/backup.py | test_dbbackup (real containers, 29 Nov) | — |
+| Scheduled backups (systemd timer) | IMPLEMENTED BUT NOT LIVE VERIFIED | codeskys-dbbackup.timer | scheduled mode tested; timer never installed | owner: install on VPS |
+| Private networking apps → databases | BLOCKED BY INFRASTRUCTURE | infra/dbservice/README §3 | mechanism verified locally (29 Nov) | VPS firewall rule + bridge port (owner) |
+| SQLite persistent storage for apps | NOT IMPLEMENTED | — | — | needs persistent volumes (§3) |
+| Database dashboard card | IMPLEMENTED BUT NOT LIVE VERIFIED | static/js/app.js databasesCard | node --check only | browser check |
 
-| Item from SECURITY_AUDIT_V2 | V3 status |
+### §3 Storage
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| S3-compatible object storage (Garage), private buckets, key per bucket | IMPLEMENTED AND VERIFIED | kova/objectstore.py | test_objectstore RealGarage (29 Nov; not re-run 30 Nov) | Garage not on VPS |
+| Cross-tenant bucket isolation | IMPLEMENTED AND VERIFIED | objectstore.py | RealGarage.test_isolation… (29 Nov) | — |
+| Signed temporary URLs | IMPLEMENTED AND VERIFIED | objectstore.py | AWS SigV4 test vector + RealGarage | — |
+| Multipart uploads | IMPLEMENTED AND VERIFIED | objectstore.py | RealGarage (boto3) | — |
+| Bucket quota + usage monitoring | IMPLEMENTED AND VERIFIED | objectstore.py | RealGarage | — |
+| Storage API + dashboard file browser | IMPLEMENTED BUT NOT LIVE VERIFIED | objectstore.py, app.js storageCard | API tests; no browser | browser check |
+| Object lifecycle rules | NOT IMPLEMENTED | — | — | Garage has no lifecycle API in v1.0 |
+| Bucket backups | NOT IMPLEMENTED | — | — | off-site S3 target (owner) |
+| Persistent application volumes (provision, attach, keep across redeploys) | NOT IMPLEMENTED | — | — | Coolify volume API wiring + VPS disk quota |
+| Volume quotas | NOT IMPLEMENTED | — | — | persistent volumes first |
+| Volume snapshots | NOT IMPLEMENTED | — | — | persistent volumes first |
+| Volume backup + restore | NOT IMPLEMENTED | — | — | persistent volumes first |
+| Apps reach storage | BLOCKED BY INFRASTRUCTURE | infra/storage | — | firewall rule tcp 3900 (owner) |
+
+### §4 Functions and background processing
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| HTTP-triggered functions | IMPLEMENTED AND VERIFIED | kova/functions.py, infra/functions/runner.py | test_functions RealRunner.test_http_trigger_end_to_end (real containers) | runner not on VPS |
+| Background, delayed, scheduled (cron) functions | IMPLEMENTED AND VERIFIED | functions.py | test_delayed_job_waits, test_schedule_runs_once… | — |
+| Event-driven functions (project events, form.submitted) | IMPLEMENTED AND VERIFIED | functions.on_event, outhooks.emit | test_events_trigger…, test_form_files | — |
+| Signed webhook trigger | IMPLEMENTED AND VERIFIED | functions.py | test_signed_webhook_trigger | — |
+| Versioning + rollback | IMPLEMENTED AND VERIFIED | functions.py | test_invoke_versions_rollback_and_secrets | — |
+| Encrypted secrets, kept out of logs | IMPLEMENTED AND VERIFIED | functions.py | RealRunner.test_secrets_reach_the_function_but_not_the_log | — |
+| Logs + invocation tracking | IMPLEMENTED AND VERIFIED | functions.py | test_functions | — |
+| Timeouts, memory, CPU, pids limits | IMPLEMENTED AND VERIFIED | runner.py | RealRunner.test_timeout_and_memory_limits | — |
+| Isolation (no network, read-only root, nobody, cap-drop ALL) | IMPLEMENTED AND VERIFIED | runner.py | RealRunner.test_isolation_inside_the_container | gVisor not used |
+| Concurrency limits | IMPLEMENTED AND VERIFIED | functions.py | test_concurrency_limit… | — |
+| Retries + dead letters + replay | IMPLEMENTED AND VERIFIED | functions.py | test_background_retries_then_dead_letter_and_replay | — |
+| Monthly invocation quota per plan | IMPLEMENTED AND VERIFIED | functions.py | test_monthly_quota… | — |
+| Queue monitoring (component health + invocation history) | IMPLEMENTED AND VERIFIED | monitor.py, functions.py | test_monitor | — |
+| Redis-based queues for customer apps | NOT IMPLEMENTED | — | — | job queue is SQLite (platform only) |
+| RabbitMQ integration | NOT IMPLEMENTED | — | — | optional |
+| Customer background workers (long-running) | PARTIALLY IMPLEMENTED | composegen/multiservice (worker services in compose) | test_multiservice | live run on Coolify |
+| Scale-to-zero | PARTIALLY IMPLEMENTED | functions are per-invocation containers (zero when idle) | RealRunner | apps: not implemented |
+
+### §5 Universal deployment
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Public GitHub import + branches + nested apps | IMPLEMENTED AND VERIFIED | projects.py, projectscan.py | test_github_import; staging 19 Nov | — |
+| Private GitHub (GitHub App) | IMPLEMENTED BUT NOT LIVE VERIFIED | providers.py | test_providers | BLOCKED BY EXTERNAL CONFIGURATION: OAuth secret not set |
+| GitLab / Bitbucket builds | IMPLEMENTED BUT NOT LIVE VERIFIED | composegen.is_pinned_context | test_composegen | one staging run each |
+| ZIP uploads (static + runnable, full-stack) | IMPLEMENTED AND VERIFIED | uploads.py | test_uploads, test_upload_builds; live since 14 Nov | — |
+| Monorepos / multiple services / Docker Compose | IMPLEMENTED BUT NOT LIVE VERIFIED | multiservice.py, composegen.py | test_multiservice; staging 19 Nov | Docker address pools (31) |
+| Dockerfile path | IMPLEMENTED AND VERIFIED | dockerfiles.py | test_dockerfiles; E2E 19 Nov | — |
+| 22 framework presets with detection of language, framework, package manager, commands, port, root, output dir | IMPLEMENTED AND VERIFIED | projectscan.py, analyzer.py | FRAMEWORK_MATRIX (46/46 E2E 19 Nov) | not re-run after V2 merge |
+| Env var / database requirement detection | IMPLEMENTED AND VERIFIED | analyzer.py | test_analyzer | — |
+| User overrides of detected settings | IMPLEMENTED AND VERIFIED | projects.py own_settings | test_autoconfig | — |
+| Go preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
+| Rust preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
+| Ruby preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
+| .NET preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
+| Deno preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
+| Bun preset | NOT IMPLEMENTED | — | — | Dockerfile path works meanwhile |
+| WebSocket apps | IMPLEMENTED AND VERIFIED | websocket gate | test_app_gate_ws; live 15 Nov | — |
+| Real framework builds re-run in V4 | NOT IMPLEMENTED | — | — | staging run (owner) |
+
+### §6 Deployment management
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Build concurrency limit per plan (queue, not fail) | IMPLEMENTED AND VERIFIED | kova/entitlements.py admit, engine.run_deployment | test_entitlements.test_concurrent_builds_wait_for_a_slot | — |
+| Build cancellation, one automatic safe retry, timeouts | IMPLEMENTED AND VERIFIED (pre) | engine.py | test_platform, test_deploy_diagnosis | — |
+| Immutable deployment history + config snapshots | IMPLEMENTED AND VERIFIED | projects.py config_snapshot | test_logs_diagnosis | — |
+| Instant rollback (simulator) / failed deploy keeps the healthy one | IMPLEMENTED AND VERIFIED | engine._finish | test_redeploy_and_instant_rollback | live Coolify rollback not run |
+| Branch / preview deployments | IMPLEMENTED AND VERIFIED (pre) | projects.py | test_preview_does_not_replace_production | — |
+| Deployment expiry + cleanup | IMPLEMENTED AND VERIFIED (pre) | engine.expire_deployment | test_hosting; 60 s expiry test live 15 Nov | — |
+| BuildKit / dependency caching | BLOCKED BY INFRASTRUCTURE | — | — | Coolify build server config |
+| Image retention / cleanup | NOT IMPLEMENTED | — | — | see memory "guard empty patterns": no rmi tooling without review |
+| Blue-green deployments | NOT IMPLEMENTED | — | — | single VPS; needs a second app slot behind Traefik |
+| Canary deployments | NOT IMPLEMENTED | — | — | single VPS; needs a second app slot behind Traefik |
+| Rolling deployments | NOT IMPLEMENTED | — | — | single VPS; needs a second app slot behind Traefik |
+| Traffic splitting | NOT IMPLEMENTED | — | — | single VPS; needs a second app slot behind Traefik |
+| Pull-request previews | NOT IMPLEMENTED | — | — | — |
+| Protected preview URLs | NOT IMPLEMENTED | — | — | — |
+| Deployment promotion (preview → production) | NOT IMPLEMENTED | — | — | — |
+| Deployment approvals | NOT IMPLEMENTED | — | — | — |
+| Application sleep / wake | NOT IMPLEMENTED | — | — | Coolify stop/start API wired for app actions only |
+
+### §7 Frontend hosting and performance
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Static hosting, SPA routing, `_redirects` / `_headers`, pretty URLs | IMPLEMENTED AND VERIFIED | uploads.serve_site | test_upload_rules | — |
+| SSR frameworks | IMPLEMENTED AND VERIFIED (pre) | presets | E2E 19 Nov | — |
+| Brotli + gzip with Vary, ETag/304, Range bypass | IMPLEMENTED AND VERIFIED | kova/siteperf.py | test_siteperf | — |
+| Image resizing, WebP, AVIF, responsive widths | IMPLEMENTED AND VERIFIED | siteperf.image | test_siteperf (decoded with Pillow) | Pillow 11.3 in the image |
+| Asset caching + invalidation (per deployment, purge API, sweep) | IMPLEMENTED AND VERIFIED | siteperf.py | test_cache_is_per_deployment_purged_and_swept | — |
+| Static forms + attachments + notifications + webhooks | IMPLEMENTED AND VERIFIED | kova/forms.py | test_forms, test_form_files | SMTP configured on VPS (pre) |
+| Global CDN / edge runtime | BLOCKED BY INFRASTRUCTURE | — | page says "not a CDN" | CDN provider (owner) |
+
+### §8 Monitoring and analytics
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Uptime probes + downtime alerts | IMPLEMENTED AND VERIFIED | kova/monitor.py | test_monitor (real HTTP server) | — |
+| SSL expiry alerts | IMPLEMENTED AND VERIFIED | monitor.check_certificates | test_ssl_expiry_alert | — |
+| Container CPU / RAM / network / disk I/O | IMPLEMENTED AND VERIFIED | infra/metrics/collector.py, monitor.ingest | test_monitor (collector against the local Docker daemon) | collector not installed on VPS |
+| Resource alerts (memory > 90 %, CPU > 90 % ×3) | IMPLEMENTED AND VERIFIED | monitor.ingest | test_metrics_ingestion… | — |
+| HTTP requests, 4xx/5xx, bytes (sites + functions served by Codeskys) | IMPLEMENTED AND VERIFIED | monitor.count_request | test_traffic_is_counted_per_hour | container apps behind the proxy: needs proxy logs |
+| Response times (probe latency p50/p95) | IMPLEMENTED AND VERIFIED | monitor.project_monitoring | test_monitor | — |
+| Build performance | IMPLEMENTED AND VERIFIED | monitor.project_monitoring builds | test_monitor | — |
+| Historical charts + retention setting | IMPLEMENTED BUT NOT LIVE VERIFIED | app.js monitoringCard; KOVA_METRICS_KEEP_DAYS | retention tested; charts not browser-checked | browser check |
+| Website analytics (visitors, referrers) | NOT IMPLEMENTED | — | — | — |
+
+### §9 CI/CD and registry
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Git-triggered + manual deploys (single build stage) | IMPLEMENTED AND VERIFIED (pre) | webhooks.py | test_providers | — |
+| Pipeline config file `codeskys.yml` | NOT IMPLEMENTED | — | — | **next task** |
+| Build / test / deploy stages | NOT IMPLEMENTED | — | — | — |
+| Pipeline approval gates | NOT IMPLEMENTED | — | — | — |
+| Scheduled pipelines | NOT IMPLEMENTED | — | — | — |
+| Pipeline secrets + variables | NOT IMPLEMENTED | — | — | — |
+| Pipeline logs, retries, cancellation | NOT IMPLEMENTED | — | — | — |
+| GitHub Actions integration | NOT IMPLEMENTED | — | — | — |
+| GitLab CI integration | NOT IMPLEMENTED | — | — | — |
+| Image vulnerability scanning | NOT IMPLEMENTED | — | — | Trivy on the build server |
+| Software bill of materials | NOT IMPLEMENTED | — | — | Syft on the build server |
+| Build artifact management | NOT IMPLEMENTED | — | — | — |
+| Private container registry | NOT IMPLEMENTED | — | — | — |
+| Image versioning + retention | NOT IMPLEMENTED | — | — | — |
+
+### §10 Developer tools
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| CLI (login, projects, deploy, env, domains, tokens) | IMPLEMENTED AND VERIFIED | cli/codeskys.py | test_cli | V4 commands (databases, storage, functions) not added |
+| Versioned API `/api/v1` + scoped tokens + OpenAPI | IMPLEMENTED AND VERIFIED (V2) | __init__.VersionPrefix, apidocs.py | test_cli, smoke | openapi.json lacks V4 routes |
+| Python SDK | NOT IMPLEMENTED | — | — | — |
+| JavaScript SDK | NOT IMPLEMENTED | — | — | — |
+| API documentation | PARTIALLY IMPLEMENTED | docs/openapi.json, apidocs.py | test_cli | V4 routes missing from openapi.json |
+| Browser code editor + syntax highlighting | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
+| Browser file explorer + file/folder editing | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
+| Git integration + revision history + diff | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
+| Live preview + deploy from the editor | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
+| Visual website editor | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
+| Secure isolated workspaces | NOT IMPLEMENTED | — | — | isolated workspace containers; never the production filesystem |
+| Templates + one-click deploy | PARTIALLY IMPLEMENTED | starter repos via assignments (`#/new?repo=`) | test_institutions | template catalogue |
+
+### §11 Teams and authentication
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Teams + invitations (email-bound, 7 days, hashed) | IMPLEMENTED AND VERIFIED | kova/teams.py | test_teams | — |
+| Project sharing with owner / admin / developer / viewer | IMPLEMENTED AND VERIFIED | teams.project_role, projects._load_project | test_teams (every boundary) | — |
+| Viewers never get secrets or deploy hook URLs | IMPLEMENTED AND VERIFIED | projects._project_public, reveal_env | test_viewer_reads_but_cannot_change_or_see_secrets | — |
+| Access revocation takes effect immediately | IMPLEMENTED AND VERIFIED | teams.py | test_revocation_removes_access_immediately | — |
+| Team member limits per plan + admin override | IMPLEMENTED AND VERIFIED | teams._member_limit, entitlements | test_free_plan_member_limit, test_admin_overrides | — |
+| Activity history / audit log for sharing | IMPLEMENTED AND VERIFIED | db.audit | test_revocation… | — |
+| TOTP two-step sign-in + recovery codes + replay refusal | IMPLEMENTED AND VERIFIED | kova/mfa.py | test_mfa (RFC 6238 vectors) | — |
+| Session list / revoke / revoke others / password change ends sessions | IMPLEMENTED AND VERIFIED | mfa.py, auth.current_user | test_mfa.Sessions | — |
+| Organizations (above teams) | NOT IMPLEMENTED | — | — | teams cover groups today |
+| Organization quotas | NOT IMPLEMENTED | — | — | — |
+| Shared configurations | NOT IMPLEMENTED | — | — | — |
+| OAuth sign-in (GitHub) | IMPLEMENTED AND VERIFIED | providers.py (pre) | test_github_app_login | — |
+| OpenID Connect sign-in | NOT IMPLEMENTED | — | — | an OIDC provider (external) |
+| Enterprise SSO (SAML) readiness | NOT IMPLEMENTED | — | — | — |
+| Teams / People UI | IMPLEMENTED BUT NOT LIVE VERIFIED | app.js peopleCard, teamsCard | node --check | browser check |
+
+### §12 AI
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| AI deployment troubleshooting | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| AI code explanation | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| Build configuration assistance | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| Architecture recommendations | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| AI gateway: provider configuration + model selection | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| AI API key management | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| AI request routing + provider fallback | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| AI usage metering | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+| Local model integration | NOT IMPLEMENTED | — | — | disabled until a provider is configured; no paid service required |
+
+### §13 Students and institutions
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Institutions + staff (admin / mentor / reviewer) | IMPLEMENTED AND VERIFIED | kova/institutions.py | test_institutions | — |
+| Cohorts + bulk CSV onboarding (1,000 rows per call) | IMPLEMENTED AND VERIFIED | institutions.import_students | test_bulk_import_creates_and_adds_students | 20,000-student import not timed |
+| Cohort resource allocation (admin-set plan until cohort end) | IMPLEMENTED AND VERIFIED | _apply_cohort_plan | test_cohort_plan_applies… | — |
+| Assignments + starter repos + deadlines | IMPLEMENTED AND VERIFIED | institutions.py | test_submission_is_verified… | — |
+| Automated verification (owner, live, URL answers, commit, Git, on time) | IMPLEMENTED AND VERIFIED | institutions.verify | real HTTP probe in test | — |
+| Reviewer / mentor read-only access to submitted projects | IMPLEMENTED AND VERIFIED | teams.project_role | test_submission_is_verified… | — |
+| Reviews, grades, completion records, CSV report (formula-safe) | IMPLEMENTED AND VERIFIED | institutions.py | test_report_escapes_spreadsheet_formulas | — |
+| Learning UI | IMPLEMENTED BUT NOT LIVE VERIFIED | app.js #/learning | node --check | browser check |
+| 20,000 registered students, realistic concurrency | NOT IMPLEMENTED (not measured) | indexes on membership tables | — | staging load test |
+
+### §14 Billing and entitlements
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Existing payments (Razorpay, UPI) and prices unchanged | IMPLEMENTED AND VERIFIED | billing.py, upi.py untouched | test_billing, test_upi re-run 30 Nov | — |
+| Build-minute enforcement with visible reason + notification | IMPLEMENTED AND VERIFIED | entitlements.ensure_build_minutes | test_used_build_minutes… | — |
+| Concurrent builds | IMPLEMENTED AND VERIFIED | entitlements.admit | test_concurrent_builds_wait_for_a_slot | — |
+| Usage alerts 80 % / 100 % | IMPLEMENTED AND VERIFIED | entitlements.check_alerts | test_alerts_at_80_and_100_percent_once | — |
+| Admin overrides | IMPLEMENTED AND VERIFIED | entitlements admin API, app.js editLimits | test_admin_overrides | browser check |
+| Deployment limits, duration, projects (pre) | IMPLEMENTED AND VERIFIED | plans.py | test_hosting, test_billing | — |
+| Function invocations, databases, storage per plan | IMPLEMENTED AND VERIFIED | functions.py, dbservice.py, objectstore.py | their tests | — |
+| Bandwidth: measured + alerted, never cut off | IMPLEMENTED AND VERIFIED | entitlements | test_bandwidth_is_alerted_not_cut_off | container apps not metered |
+| CPU / RAM / disk limits per plan | PARTIALLY IMPLEMENTED | limits_memory / limits_cpus per project (pre) | test_composegen | disk quotas |
+| Preview deployment limits | NOT IMPLEMENTED | — | — | — |
+| Custom domain limits | NOT IMPLEMENTED | — | — | — |
+| AI usage limits | NOT IMPLEMENTED | — | — | — |
+
+### §15 Infrastructure and resource optimisation
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Build admission control | IMPLEMENTED AND VERIFIED | entitlements.admit | test_entitlements | per-server capacity check |
+| Runtime limits (mem, CPU, pids, cap_drop, no-new-privileges) | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | composegen.py | test_composegen | — |
+| Cache cleanup (site cache sweep), expired deployment cleanup | IMPLEMENTED AND VERIFIED | siteperf.sweep, engine expiry | tests | — |
+| Automatic Docker image cleanup | NOT IMPLEMENTED | — | — | reviewed tooling (an empty pattern once deleted every image) |
+| Orphan container cleanup | NOT IMPLEMENTED | — | — | — |
+| Orphan network cleanup | NOT IMPLEMENTED | — | — | Docker has only 31 address pools |
+| Multi-server scheduling | NOT IMPLEMENTED | — | — | a second server |
+| Node health + capacity management | PARTIALLY IMPLEMENTED | sysmetrics.py (one host) | test_sysmetrics | per-node agents |
+| Load-balancing readiness | NOT IMPLEMENTED | — | — | — |
+
+### §16 Security (V4 additions; V3 items in git history)
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Team / project isolation | IMPLEMENTED AND VERIFIED | teams.py | test_teams.test_outsider_sees_nothing (9 resource kinds) | — |
+| Session revocation, MFA | IMPLEMENTED AND VERIFIED | mfa.py | test_mfa | — |
+| Image endpoint: no SSRF, no traversal, decompression bombs refused | IMPLEMENTED AND VERIFIED | siteperf.image | test_image_requests_are_confined_to_the_site, bomb test | — |
+| Form uploads: allow-list, caps, attachment-only download, no mail relay | IMPLEMENTED AND VERIFIED | forms.py | test_form_files | — |
+| CSV formula injection in reports | IMPLEMENTED AND VERIFIED | institutions.cohort_report | test_report_escapes… | — |
+| Dependency scanning | NOT IMPLEMENTED | — | — | — |
+| Container image scanning | NOT IMPLEMENTED | — | — | — |
+| Secret scanning of repositories | PARTIALLY IMPLEMENTED | buildpolicy.py (pre-deploy secrets check) | test_buildpolicy | full-history scan |
+| Full list | see `SECURITY_AUDIT.md` | | | |
+
+### §17 Status and disaster recovery
+
+| Requirement | Status | Impl. | Tests / evidence | Remaining dependency |
+|---|---|---|---|---|
+| Public status page, component health, 90-day uptime | IMPLEMENTED AND VERIFIED | monitor.py, templates/status.html | test_components_status_page_and_incidents | — |
+| Incidents, maintenance, updates, owner notifications | IMPLEMENTED AND VERIFIED | monitor.py; admin "Status & incidents" tab | test_monitor (API); tab not browser-checked | — |
+| Platform database + instance backup, encrypted, scheduled, retained | IMPLEMENTED AND VERIFIED | infra/platform/backup.py | test_platform_backup | timer not installed |
+| Restoration workflow + recovery test (fresh site boots, secret decrypts) | IMPLEMENTED AND VERIFIED | backup.py restore; docs/DISASTER_RECOVERY.md | test_backup_verify_and_restore_into_a_working_site | production drill not run |
+| Managed database backups | IMPLEMENTED AND VERIFIED | infra/dbservice/backup.py | test_dbbackup | — |
+| Object storage backups | NOT IMPLEMENTED | — | — | off-site S3 target |
+| Persistent volume backups | NOT IMPLEMENTED | — | — | volumes first |
+
+### §18 Dashboards
+
+All V4 screens (Monitoring card, Status & incidents tab, People & access, Teams, Two-step & devices,
+Edge cache page, form files, Learning, Plan limits) are **IMPLEMENTED BUT NOT LIVE VERIFIED**: their APIs
+are tested, the JavaScript passes `node --check`, and no browser has rendered them.
+
+## Progress (computed from the tables above by `scratchpad/count_tracker.py`, not estimated)
+
+See the generated block below; it counts rows by status.
+
+<!-- COUNTS -->
+| Status | Rows |
 |---|---|
-| 1 DNS rebinding in outgoing webhooks | **IMPLEMENTED AND VERIFIED.** `outhooks.checked_target` resolves once and checks every address; `post_pinned` connects to that address with SNI + `assert_hostname` = the real host, CA-verified, no redirects. Tests: real TLS handshake to 127.0.0.1 with a certificate for `hooks.example.test` (accepted), certificate for another name (refused), rebinding DNS mock (public then 127.0.0.1) → one lookup, connection to the public address only. |
-| 2 Open redirect via `_redirects` on `codeskys.com/sites/` | **Closed for live sites (V3):** external redirect targets are honoured only on the site's own subdomain, never under `/live/<slug>/` (test `test_no_open_redirect_from_the_codeskys_origin`). Earlier note: live uploads are served at `/live/<slug>/` and `<slug>.apps.codeskys.com`; V2 artifacts (the only source of `_redirects`) are not created by any live route. Re-check when Phase 8 wires rules into live serving (must stay on the separate sites domain). |
-| 3 Path-based sites share the main origin | Live: CSP `sandbox` without `allow-same-origin` (pre-existing). Separate domain is the configured live path. |
-| 4 DDoS, dependency/image scanning, email verification | Email verification exists in live (migration 11, OTP). Scanning: NOT IMPLEMENTED. DDoS: BLOCKED BY INFRASTRUCTURE (needs upstream). |
-| 5 SQLite single-node | Unchanged; documented limitation. |
+| IMPLEMENTED AND VERIFIED | 98 |
+| IMPLEMENTED BUT NOT LIVE VERIFIED | 10 |
+| PARTIALLY IMPLEMENTED | 7 |
+| NOT IMPLEMENTED | 75 |
+| BLOCKED BY INFRASTRUCTURE | 4 |
+| BLOCKED BY EXTERNAL CONFIGURATION | 0 |
+| **Total** | **194** |
 
-## Feature matrix (V3 requirement → status)
+* Implementation progress (implemented, verified or not, ÷ all rows): **108/194 = 56 %**; partially implemented rows (7) are not counted.
+* Verification progress (verified on this machine ÷ all rows): **98/194 = 51 %**. Production-verified: **0** rows (nothing released).
+* The rows cover the V4 brief's sections 2–18; they are not weighted by effort, so these are row counts, not a measure of how much of the 65-section specification's work is done.
 
-"pre" = existed in the live tree before V3. Evidence = test files unless stated.
+## Test execution log — 30 Nov 2026
 
-| § | Area | Status | Evidence / missing dependency |
-|---|---|---|---|
-| 4 | GitHub public import, branch select, nested apps, empty repos | IMPLEMENTED AND VERIFIED (pre) | test_github_import, staging run 19 Nov |
-| 4 | GitHub private via GitHub App | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | test_providers; OAuth secret not set on VPS |
-| 4 | GitLab / Bitbucket build contexts | IMPLEMENTED BUT NOT LIVE VERIFIED | test_composegen; never built on Coolify |
-| 4 | ZIP upload (static + runnable) | IMPLEMENTED AND VERIFIED (pre) | test_uploads, test_upload_builds; live since 14 Nov |
-| 4 | Incoming webhooks: GitHub HMAC-SHA256, GitLab token (constant-time), replay/duplicate delivery ids ignored | IMPLEMENTED AND VERIFIED (pre) | `kova/webhooks.py`; tests/test_providers.py |
-| 4 | Git LFS, submodules, tag/commit picker, Bitbucket OAuth/webhooks | NOT IMPLEMENTED | |
-| 5 | Framework presets (22) | IMPLEMENTED AND VERIFIED (pre) | 46/46 local E2E (19 Nov); see FRAMEWORK_MATRIX |
-| 5 | Go, Rust, Ruby, .NET, Deno, Bun presets | NOT IMPLEMENTED (Dockerfile path only) | |
-| 6 | Repository analysis (multi-app, env, DBs, confidence) | IMPLEMENTED AND VERIFIED (V2, reconciled) | test_analyzer; opt-in UI not yet browser-checked |
-| 7 | Pre-deployment validation (refusals, Svelte adapter, outdir mismatch, secrets scan) | PARTIALLY IMPLEMENTED (pre) | projectscan/buildpolicy tests; vulnerability scan missing |
-| 8 | Build engine (Coolify, policy, limits, cancel, retry once) | PARTIALLY IMPLEMENTED (pre) | isolated build workers / BuildKit cache: BLOCKED BY INFRASTRUCTURE |
-| 9 | Deployment engine incl. compose multi-service, managed DB sidecars | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | staging 19 Nov; Docker has only 31 address pools |
-| 10 | History, config snapshots, compare | IMPLEMENTED AND VERIFIED (V2) | test_logs_diagnosis; rollback of history is refused by live rule |
-| 10 | Blue-green, canary, traffic split, approvals | NOT IMPLEMENTED | single VPS |
-| 11 | Preview target per branch | IMPLEMENTED AND VERIFIED (pre) | PR previews, protected previews: NOT IMPLEMENTED |
-| 12 | Static hosting without container (live uploads) | IMPLEMENTED AND VERIFIED (pre) | test_uploads |
-| 12 | Live sites: `_redirects` (301/302/410, splats, `:params`, 200 rewrites/SPA), `_headers`, pretty URLs, immutable hashed assets, ETag/304 | IMPLEMENTED AND VERIFIED (V3, `uploads.serve_site`) | test_upload_rules (8); gzip/Brotli: NOT IMPLEMENTED (left to the proxy) |
-| 13 | CDN / image optimisation | NOT IMPLEMENTED | |
-| 14 | SSR frameworks (Next, Nuxt, SvelteKit node, Astro) | IMPLEMENTED AND VERIFIED (pre) | local E2E 19 Nov |
-| 15–16 | Serverless functions, edge runtime | NOT IMPLEMENTED | need isolated function workers |
-| 17 | Managed databases as compose sidecars (`KOVA_MANAGED_DATABASES`, default off) | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | test_managed_db; staging 19 Nov |
-| 17.1 | Shared-server PostgreSQL provisioning (database + restricted role per resource) | IMPLEMENTED AND VERIFIED (V4) | `kova/dbservice.py`; test_dbservice RealPostgres vs pgvector/pgvector:pg16 |
-| 17.2 | PostgreSQL + pgvector | IMPLEMENTED AND VERIFIED (V4) | RealPostgres.test_pgvector (nearest-neighbour query) |
-| 17.3 | MySQL / MariaDB provisioning | IMPLEMENTED AND VERIFIED (V4) | RealMysql vs mariadb:11.4 (MySQL 8 not run) |
-| 17.4 | Cross-tenant isolation (connect, list, read, escalate, files, programs) | IMPLEMENTED AND VERIFIED (V4) | RealPostgres/RealMysql.test_tenants_are_isolated |
-| 17.5 | Credentials: generated, encrypted, shown once, rotation kills the old password | IMPLEMENTED AND VERIFIED (V4) | DbServiceApi + Real*.rotation |
-| 17.6 | Connection string written to the project's encrypted env var | IMPLEMENTED AND VERIFIED (V4) | test_create_attaches_an_encrypted_env_var… |
-| 17.7 | Storage quota: measure, read-only, suspend at 150 %, admin unsuspend, owner notification | IMPLEMENTED AND VERIFIED (V4) | test_quota…, Real*.quota |
-| 17.8 | Per-plan database count, connection limits | IMPLEMENTED AND VERIFIED (V4) | test_plan_limit…; MAX_USER_CONNECTIONS / CONNECTION LIMIT |
-| 17.9 | Dashboard: Databases card (create, usage, new password, delete with typed name) | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `app.js databasesCard`; `node --check` only — no browser |
-| 17.10 | Project delete drops its databases; refuses when it cannot | IMPLEMENTED AND VERIFIED (V4) | test_project_delete_drops_databases… |
-| 17.11 | Server compose (profiles postgres/mysql, internal network, limits, health) | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `infra/dbservice/`; `docker compose config` valid |
-| 17.12 | Deployed apps reach their database (automatic after one-time host port + firewall rule) | BLOCKED BY INFRASTRUCTURE | mechanism verified locally (own-network container → host gateway → own DB; other tenant refused); VPS needs the published bridge port + one `codeskys-student-fw` ACCEPT rule (owner approval) — `infra/dbservice/README.md` §3 |
-| 17.13 | Encrypted database backups, integrity check, restore, retention (host script) | IMPLEMENTED AND VERIFIED (V4) | `infra/dbservice/backup.py`; tests/test_dbbackup.py (6, real PostgreSQL + MariaDB): restore-verify into scratch db, tamper + wrong key detected, owner keeps access after restore |
-| 17.13a | Scheduled backups (timer) and off-server copy | NOT IMPLEMENTED | needs a systemd timer/cron on the VPS (owner) and an off-site target |
-| 17.14 | Redis / MongoDB as shared managed services | NOT IMPLEMENTED | sidecar path (17) covers them per project |
-| 18.1 | S3-compatible object storage service (Garage), private bucket + own key per bucket | IMPLEMENTED AND VERIFIED (V4) | `kova/objectstore.py`; test_objectstore RealGarage (Garage v1.0.1, boto3 client) |
-| 18.2 | Cross-tenant isolation (read, list, write, delete, policy, create bucket) | IMPLEMENTED AND VERIFIED (V4) | RealGarage.test_isolation_multipart_and_quota |
-| 18.3 | Signed temporary URLs (SigV4, ≤ 1 h; expire; tamper-proof) | IMPLEMENTED AND VERIFIED (V4) | AWS published test vector + RealGarage.test_signed_urls… |
-| 18.4 | Multipart uploads | IMPLEMENTED AND VERIFIED (V4) | RealGarage (boto3 multipart) |
-| 18.5 | Storage quota (size + object count, enforced by Garage), usage measurement | IMPLEMENTED AND VERIFIED (V4) | RealGarage: over-quota PUT refused; usage API |
-| 18.6 | Credentials in encrypted S3_* env vars, secret shown once, key rotation | IMPLEMENTED AND VERIFIED (V4) | StorageApi + RealGarage rotation |
-| 18.7 | File browser + download links in dashboard | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `app.js storageCard`; no browser |
-| 18.8 | Bucket delete (empties first), project delete cleanup | IMPLEMENTED AND VERIFIED (V4) | RealGarage delete → admin 404; StorageApi project delete |
-| 18.9 | Server compose + config/layout scripts | IMPLEMENTED BUT NOT LIVE VERIFIED (V4) | `infra/storage/`; compose valid; `init_layout.py` run against test Garage |
-| 18.10 | Apps reach storage (bridge port + firewall rule) | BLOCKED BY INFRASTRUCTURE | owner: `codeskys-student-fw` ACCEPT tcp 3900 |
-| 18.11 | Lifecycle rules, CORS, bucket backups, public buckets | NOT IMPLEMENTED | |
-| 19 | Persistent volumes (beyond managed DB sidecar volumes) | NOT IMPLEMENTED | Coolify volume API not wired |
-| 20–21 | Queues, managed Redis cache | NOT IMPLEMENTED | |
-| 22 | Forms (pre) | PARTIALLY IMPLEMENTED | email, attachments: NOT IMPLEMENTED |
-| 23 | Env vars, encryption, masking, log redaction | IMPLEMENTED AND VERIFIED (pre + V2) | test_logs_diagnosis |
-| 24 | Subdomains, custom domains, tls-ask | IMPLEMENTED BUT NOT LIVE VERIFIED (pre) | |
-| 25 | Logs: search, filter, download, rule diagnosis | IMPLEMENTED AND VERIFIED (V2 + live diagnosis.py) | UI not browser-checked after merge |
-| 26 | Host metrics, capacity estimate | IMPLEMENTED AND VERIFIED (V2) | per-app metrics: BLOCKED BY INFRASTRUCTURE (cAdvisor) |
-| 27–31 | Analytics, APM, autoscaling, multi-node, registry | NOT IMPLEMENTED | |
-| 32 | Outgoing webhooks SSRF + DNS rebinding | IMPLEMENTED AND VERIFIED (V3) | test_outhooks |
-| 33–35 | Untrusted workload hardening (pre: cap_drop, no-new-privileges, pids, mem/cpu; gateway scope) | PARTIALLY IMPLEMENTED (pre) | gVisor/seccomp profiles, egress controls: NOT IMPLEMENTED |
-| 36 | CLI (login…delete, env, domains, scoped tokens) | IMPLEMENTED AND VERIFIED (V2, fixed in V3) | test_cli on Windows; databases/storage/functions/preview/metrics commands: NOT IMPLEMENTED |
-| 37 | OpenAPI, `/api/v1`, scoped tokens | IMPLEMENTED AND VERIFIED (V2) | SDKs, idempotency keys: NOT IMPLEMENTED |
-| 38–53 | CI/CD, teams, SSO, editor, templates marketplace, education, billing entitlements, admin, status page, DR | NOT IMPLEMENTED (pre-existing billing/UPI/admin unchanged) | |
-| 54–57 | IaC, feature flags, cost, capacity measurement | NOT IMPLEMENTED in V3 | V2 CAPACITY_AND_COST is an estimate, not a measurement |
+See `TEST_RESULTS.md`.
 
-## Test execution log (this session, 28 Nov 2026)
+## User-visible differences introduced in V4 (owner UX rule: additive only)
 
-| Run | Command | Result |
-|---|---|---|
-| Baseline, live tree before any change | `cd kova && python -m pytest -q` | **719 passed**, 514 subtests, 413 s |
-| After the textual V2 merge (before fixes 6–12) | same | 22 failed, 762 passed (all failures in V2 test files; none in live tests) |
-| Targeted after fixes | `pytest tests/test_analyzer.py tests/test_outhooks.py tests/test_cli.py tests/test_sysmetrics.py tests/test_migration_v14.py tests/test_static_hosting.py` | 17 + 10 + 4 + 3 + 2 + 19 passed |
-| Dashboard API smoke, local server :5077 | `python -I ux_api_smoke.py http://127.0.0.1:5077` | **25/25 passed** (upload→ready→/live, rules, log search/download, diagnosis, webhooks + SSRF refusal, read-token 403 on deploy, OpenAPI, admin metrics, student 403) |
-| Final full suite (after all fixes) | `cd kova && python -m pytest -q` | **783 passed, 0 failed**, 596 subtests, 1135 s |
-
-Not executed in V3: browser E2E, framework builds on Docker, staging, any VPS command.
-
-## User-visible differences introduced by V3 (owner UX rule)
-
-Additive only; no existing page, button or workflow was removed or renamed:
-1. Import page: an "Analyse the whole repository" button under the fetched repository (read-only panel).
-2. Failed deployment page: a "Why this deployment failed" card above the log (rule-based, support-safe text for students).
-3. Deployment log toolbar: a "Download log" button.
-4. Project settings: an "Outgoing webhooks" card (between Git and authorization cards).
-5. Account → API tokens: a scope badge and scope choice; the help line shows `/api/v1` and the OpenAPI link.
-6. Admin: a "Server & capacity" tab.
-7. Framework icon map gained entries (no visible change unless such a project exists).
-8. Uploaded sites (the student's own pages, not the dashboard): a `_redirects` / `_headers` file is now honoured,
-   `/about` serves `about.html` when it exists, and content-hashed assets are cached for a year. Sites without
-   those files behave as before (test `test_a_site_without_rule_files_behaves_as_before`).
-
-## Session report — 28 Nov 2026 (session 8c651f0f)
-
-Commits on `feature/platform-upgrade-v3` (local only, not pushed): `b0d2ec3` baseline of the live tree,
-`31b0afe` reconciled V2 merge + security fixes, `7fa17ef` `_redirects`/`_headers` on live sites,
-`f021b40` tracker. Packages in `C:\Users\aksha\Downloads` (built from `f021b40`, base `origin/main` @ `690bd96`):
-
-| File | sha256 |
-|---|---|
-| `codeskys-upgrade-v3.bundle` (`git bundle verify` OK; prerequisites are on GitHub) | `191c99f5cc61405ddeb87614fab2d9a35e69777be0cb2692b5b432e5958ad52a` |
-| `codeskys-upgrade-v3.patch` (`git apply --check` clean on `origin/main`) | `a689a3154399f32290155b04795cb1374025aec7f96a97f63a8c948949d488f0` |
-| `codeskys-kova-v3.zip` (`git archive`; no `instance/`, `.env` or database) | `b719710051b03670e6327ee5f152d07d28984d801894ad8520eecbc9aa7c3ebb` |
-
-Matrix above: 34 rows — 16 IMPLEMENTED AND VERIFIED, 4 IMPLEMENTED BUT NOT LIVE VERIFIED, 5 PARTIALLY
-IMPLEMENTED, 9 NOT IMPLEMENTED. Rows are grouped unevenly (one row covers §38–§53), so no completion
-percentage is given; split the rows per requirement before computing one. New this session: 3 security fixes
-(webhook DNS rebinding, unpinned/traversal build contexts, open redirect for live sites), live-site rules, 5
-bug fixes found while verifying V2. **Production verification: none** — nothing was released, and Docker
-Desktop was not running, so no real framework build ran this session (the last real runs are the 19 Nov
-local E2E 46/46 and staging runs, before the V2 merge).
-
-Release gate (owner approval needed, in order): visual browser check → staging image of this branch → the
-19 Nov E2E set on staging → website + gateway release (the gateway carries the build-context fix).
+1. Project settings: Monitoring, People & access cards; project header shows "Shared · role" for shared projects, and viewers have no Deploy button.
+2. Settings: "Two-step sign-in & devices" card and "Teams" section.
+3. Login page: a code step appears **only** for accounts that turned two-step sign-in on.
+4. Project → Edge page: real cache/compression/image controls above the unchanged "Edge network unavailable" card.
+5. Forms: "file" field type, notification recipients, file downloads, delete submission.
+6. Sidebar: "Learning" appears only for cohort members and institution staff.
+7. Admin: "Status & incidents" tab; "Plan limits & usage" in a member's menu.
+8. New public page `/status`.
+9. Changing your password now signs out your other browsers (security behaviour change; the response says how many).
+10. Uploaded sites: compressed responses and `/_codeskys/image` (sites without them behave as before).

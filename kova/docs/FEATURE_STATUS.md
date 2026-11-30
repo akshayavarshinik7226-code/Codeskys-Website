@@ -1,5 +1,10 @@
 # Codeskys feature status — updated 6 November 2026
 
+> **30 November 2026 — V4.** The per-requirement status (194 rows, with files, tests and evidence) is
+> [`UPGRADE_TRACKER.md`](UPGRADE_TRACKER.md); open work is in [`REMAINING_REQUIREMENTS.md`](REMAINING_REQUIREMENTS.md).
+> The tables below are older baselines kept for history.
+
+
 > **26 November 2026 — platform upgrade v2.** The authoritative, per-feature matrix for the v2
 > upgrade (ZIP static hosting, repository analysis, GitLab/Bitbucket builds, log redaction and
 > diagnosis, outgoing webhooks, CLI, scoped tokens, OpenAPI, server metrics) is

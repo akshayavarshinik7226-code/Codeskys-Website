@@ -44,6 +44,15 @@ class Entitlements(PlatformCase):
         self.burn_minutes(60)
         self.assertEqual(entitlements.check_alerts(self.conn, owner), [("build_minutes", 100)])
 
+    def test_bandwidth_is_alerted_not_cut_off(self):
+        hour = utcnow()[:13] + ":00"
+        self.conn.execute("INSERT INTO site_traffic (project_id, hour, requests, bytes_out) VALUES (?,?,?,?)",
+                          (self.pid, hour, 10, 101 * 10 ** 9))            # free plan: 100 GB
+        self.conn.commit()
+        owner = self.conn.execute("SELECT * FROM users WHERE id = ?", (self.student_id,)).fetchone()
+        self.assertEqual(entitlements.check_alerts(self.conn, owner), [("bandwidth", 80), ("bandwidth", 100)])
+        self.assertEqual(self.call("post", "/api/projects/web-app/deploy").status_code, 201)   # nothing is blocked
+
     def test_concurrent_builds_wait_for_a_slot(self):
         # another build of this owner is running
         self.burn_minutes(1)

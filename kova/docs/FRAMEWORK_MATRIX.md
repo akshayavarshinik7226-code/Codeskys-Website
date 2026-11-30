@@ -1,5 +1,10 @@
 # Framework compatibility matrix (v2, 26 November 2026)
 
+> **30 November 2026 — V4:** no framework preset changed in V3/V4 and the real builds below were **not
+> re-run** after the V2–V4 merges (Docker builds of the 46-case set need a staging run). New in V4 for
+> uploaded/static sites: Brotli/gzip and `/_codeskys/image` (see `UPGRADE_TRACKER.md` §7).
+
+
 Columns: **Detected** — analyzer test fixture recognises it · **Build path** — how Codeskys would
 build it · **Commands run** — the generated install/build/start commands were executed for real ·
 **Container built + served** — real image build and hardened container answering HTTP 200 with the
