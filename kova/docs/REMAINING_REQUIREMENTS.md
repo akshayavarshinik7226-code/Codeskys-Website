@@ -1,14 +1,14 @@
 # Remaining requirements — 30 Nov 2026
 
 Everything not yet IMPLEMENTED AND VERIFIED, grouped by what unblocks it. Row-level status is in
-`UPGRADE_TRACKER.md` (205 rows: 126 verified locally, 14 implemented but not live-verified, 10 partial,
+`UPGRADE_TRACKER.md` (205 rows: 127 verified locally, 14 implemented but not live-verified, 9 partial,
 51 not implemented, 4 blocked by infrastructure; 0 staging- or production-verified).
 
 ## A. Needs only development (no approval, no infrastructure) — in priority order
 
 1. Python and JavaScript SDKs from `docs/openapi.json` (+ request/response schemas); CLI commands for
    pipelines, volumes, AI, teams, monitoring; tested against a running local instance.
-2. Test for the GitHub `pull_request` webhook → pipeline path; GitLab merge-request pipelines.
+2. GitLab merge-request pipelines (GitHub pull requests are done and tested).
 3. Redis-backed queues for customer apps; optional RabbitMQ.
 4. Organizations above teams, organization quotas and billing, shared configuration.
 5. Website analytics (visitors, referrers) from Codeskys-served traffic.

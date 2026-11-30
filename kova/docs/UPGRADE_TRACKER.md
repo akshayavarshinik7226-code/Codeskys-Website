@@ -199,7 +199,7 @@ measurable requirement. "Impl." = main implementation file(s); "Tests" = test fi
 | Scheduled pipelines | IMPLEMENTED AND VERIFIED | pipelines.sweep | test_schedule_push_trigger_and_authorization | — |
 | Pipeline secrets + variables (masked in logs) | IMPLEMENTED AND VERIFIED | pipelines._secrets, runner._mask | test_full_run… (token=***) | — |
 | Pipeline logs, history, retries, timeouts, cancellation | IMPLEMENTED AND VERIFIED | pipelines.py, runner.py | test_failure…retry, test_timeout_and_isolation, test_cancel_a_running_job | — |
-| Git-push and pull-request triggered pipelines | PARTIALLY IMPLEMENTED | webhooks._trigger → pipelines.on_push; _github_pull_request | on_push tested; the GitHub pull_request webhook handler has no automated test | a test + a real GitHub delivery |
+| Git-push and pull-request triggered pipelines (GitHub; forks never run) | IMPLEMENTED AND VERIFIED | webhooks._trigger → pipelines.on_push; _github_pull_request | test_pipeline_webhooks (signed deliveries) | a real GitHub delivery; GitLab merge requests not handled |
 | GitHub / GitLab commit status reporting | IMPLEMENTED BUT NOT LIVE VERIFIED | pipelines.report_status | called at each state (STATUS hook in tests) | a real repository with a linked account |
 | GitHub Actions integration (trigger/consume Actions) | NOT IMPLEMENTED | — | — | — |
 | GitLab CI integration | NOT IMPLEMENTED | — | — | — |
@@ -361,16 +361,16 @@ See the generated block below; it counts rows by status.
 <!-- COUNTS -->
 | Status | Rows |
 |---|---|
-| IMPLEMENTED AND VERIFIED | 126 |
+| IMPLEMENTED AND VERIFIED | 127 |
 | IMPLEMENTED BUT NOT LIVE VERIFIED | 14 |
-| PARTIALLY IMPLEMENTED | 10 |
+| PARTIALLY IMPLEMENTED | 9 |
 | NOT IMPLEMENTED | 51 |
 | BLOCKED BY INFRASTRUCTURE | 4 |
 | BLOCKED BY EXTERNAL CONFIGURATION | 0 |
 | **Total** | **205** |
 
-* Implementation progress (implemented, verified or not, ÷ all rows): **140/205 = 68 %**; partially implemented rows (10) are not counted.
-* Verification progress (verified on this machine ÷ all rows): **126/205 = 61 %**. Production-verified: **0** rows (nothing released).
+* Implementation progress (implemented, verified or not, ÷ all rows): **141/205 = 69 %**; partially implemented rows (9) are not counted.
+* Verification progress (verified on this machine ÷ all rows): **127/205 = 62 %**. Production-verified: **0** rows (nothing released).
 * The rows cover the V4 brief's sections 2–18; they are not weighted by effort, so these are row counts, not a measure of how much of the 65-section specification's work is done.
 
 ## Test execution log — 30 Nov 2026

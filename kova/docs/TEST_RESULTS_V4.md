@@ -84,7 +84,7 @@ FULL_SUITE_PM
 
 * Framework deployment harness (tests/e2e/framework_builds.py) — see the line below if it ran.
 * Any staging or production run; migrations on a production copy; load tests.
-* GitHub pull_request webhook → pipeline (no automated test); real GitHub/GitLab commit statuses.
+* Real GitHub/GitLab commit statuses (the pull_request → pipeline path is now tested: test_pipeline_webhooks, 3 passed).
 * A real AI model (no provider configured; the gateway was tested against local stub servers).
 * Coolify deployments with volumes (persistence verified with docker compose locally).
 * Managed database tests were not re-run this afternoon (last: 30 Nov morning, all engines passed).
