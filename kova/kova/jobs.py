@@ -224,6 +224,8 @@ def sweep(conn, app_config):
     measure_all(conn, app_config)
     from .functions import sweep as functions_sweep
     queued += functions_sweep(conn, app_config)
+    from .monitor import sweep as monitor_sweep
+    monitor_sweep(conn, app_config)
 
     from .uploads import sweep_files       # lazy: uploads imports engine
     sweep_files(conn, app_config)

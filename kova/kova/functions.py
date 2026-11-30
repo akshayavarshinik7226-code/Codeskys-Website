@@ -796,6 +796,7 @@ def http_trigger(slug, name, rest):
     event = {"method": request.method, "path": "/" + rest, "query": request.args.to_dict(flat=True),
              "headers": {k.lower(): v for k, v in request.headers.items() if k.lower() not in DROP_REQUEST_HEADERS},
              "body": body.decode("utf-8", "replace")}
+    g.traffic_project_id = p["id"]
     out, inv = _sync(db, fn, p, "http", event)
     if inv is None:
         return err(out, 429)

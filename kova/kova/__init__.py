@@ -71,11 +71,12 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .dbservice import bp as dbservice_bp
     from .objectstore import bp as objectstore_bp
     from .functions import bp as functions_bp
+    from .monitor import bp as monitor_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
                       providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, uploads_bp, upi_bp,
                       statichost_bp, outhooks_bp, sysmetrics_bp, apidocs_bp, dbservice_bp, objectstore_bp,
-                      functions_bp):
+                      functions_bp, monitor_bp):
         app.register_blueprint(blueprint)
     app.wsgi_app = VersionPrefix(app.wsgi_app)
 
@@ -152,7 +153,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         # URL token. They cannot send a session CSRF header, so they are exempt
         # here and authenticated in kova.webhooks instead.
         if (g.get("token_uid") or request.path.startswith("/api/hooks/")
-                or request.path.startswith("/api/public/forms/")):
+                or request.path.startswith("/api/public/forms/")
+                or request.path.startswith("/api/internal/")):     # host collector: its own bearer token
             return None
         if request.path.startswith("/api/") and request.method not in SAFE_METHODS:
             sent = request.headers.get("X-CSRF-Token", "")

@@ -210,5 +210,10 @@ def build_config() -> dict:
         "FUNCTIONS_RUNNER_URL": os.environ.get("KOVA_FUNCTIONS_RUNNER_URL", "").strip(),
         "FUNCTIONS_RUNNER_TOKEN": os.environ.get("KOVA_FUNCTIONS_RUNNER_TOKEN", "").strip(),
         "FUNCTIONS_LOG_DAYS": int(os.environ.get("KOVA_FUNCTIONS_LOG_DAYS", "14")),
+        # Monitoring (kova.monitor): probe interval per live app, component checks, collector token, retention.
+        "MONITOR_INTERVAL": int(os.environ.get("KOVA_MONITOR_INTERVAL", "300")),
+        "STATUS_INTERVAL": int(os.environ.get("KOVA_STATUS_INTERVAL", "120")),
+        "METRICS_INGEST_TOKEN": os.environ.get("KOVA_METRICS_INGEST_TOKEN", "").strip(),
+        "METRICS_KEEP_DAYS": int(os.environ.get("KOVA_METRICS_KEEP_DAYS", "90")),
         "WEBHOOK_ALLOW_PRIVATE": os.environ.get("KOVA_WEBHOOK_ALLOW_PRIVATE", "0") == "1",
     }

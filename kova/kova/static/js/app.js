@@ -2077,6 +2077,7 @@
     cards.push(await databasesCard(p));
     cards.push(await storageCard(p));
     cards.push(await functionsCard(p));
+    cards.push(await monitoringCard(p));
     cards.push(authorizationCard(p), liveAppCard(p), danger);
     stack.append(...cards);
     body.append(stack);
@@ -2372,6 +2373,47 @@
       foot.push(save);
       openModal({ title: f ? "Function " + f.name : "New function", body: b, wide: true, foot });
     }
+    return card;
+  }
+
+  // Monitoring (kova.monitor): measured uptime, latency, traffic, container metrics and alerts. No estimates.
+  async function monitoringCard(p) {
+    const card = el("div", "card setting");
+    const head = el("div", "card-head", "<div><h3>Monitoring</h3><p>Uptime checks, response times, traffic and resource use of the live deployment, as measured by Codeskys. <a href='/status' target='_blank' rel='noopener'>Platform status</a></p></div><div class='actions'></div>");
+    card.append(head);
+    const body = el("div", "card-pad");
+    card.append(body);
+    const sel = el("select", "input"); sel.style.maxWidth = "120px";
+    [["1h", "1 hour"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"]].forEach(([v, t]) => { const o = el("option"); o.value = v; o.textContent = t; sel.append(o); });
+    sel.value = "24h";
+    $(".actions", head).append(sel);
+    const spark = (vals, color) => {
+      if (vals.length < 2) return "";
+      const max = Math.max(...vals, 1), w = 240, h = 36;
+      const pts = vals.map((v, i) => (i * w / (vals.length - 1)).toFixed(1) + "," + (h - (v / max) * h).toFixed(1)).join(" ");
+      return "<svg viewBox='0 0 " + w + " " + h + "' width='" + w + "' height='" + h + "' aria-hidden='true'><polyline fill='none' stroke='" + color + "' stroke-width='1.5' points='" + pts + "'/></svg>";
+    };
+    async function load() {
+      body.innerHTML = "<div class='muted small'>Loading…</div>";
+      let m;
+      try { m = await Api.get("/api/projects/" + p.slug + "/monitoring?range=" + sel.value); } catch (e) { body.innerHTML = "<div class='muted'>" + esc(e.message) + "</div>"; return; }
+      const u = m.uptime, t = m.traffic, ms = m.metrics.series, last = ms[ms.length - 1];
+      const rows = [];
+      rows.push("<div><b>Uptime</b> " + (u.percent == null ? "<span class='muted'>no checks yet (every " + Math.round(m.interval_s / 60) + " min)</span>" :
+        u.percent + " % of " + u.checks + " checks" + (u.p50_ms != null ? " · median " + u.p50_ms + " ms, p95 " + u.p95_ms + " ms" : "")) + "</div>" +
+        spark(u.series.filter((c) => c.latency_ms != null).map((c) => c.latency_ms), "var(--accent, #4b7bec)"));
+      rows.push("<div><b>Traffic</b> " + (t.requests ? t.requests.toLocaleString() + " requests · " + fmtBytes(t.bytes_out) + " sent · " + t.errors_4xx + " 4xx · " + t.errors_5xx + " 5xx" :
+        "<span class='muted'>counted for uploaded sites and HTTP functions served by Codeskys</span>") + "</div>" + spark(t.series.map((x) => x.requests), "#2fa36b"));
+      rows.push("<div><b>Resources</b> " + (last ? last.cpu_pct + " % CPU · " + fmtBytes(last.mem_bytes) + (last.mem_limit ? " of " + fmtBytes(last.mem_limit) : "") + " memory · network " + fmtBytes(last.net_rx) + " in / " + fmtBytes(last.net_tx) + " out" :
+        "<span class='muted'>no container metrics — the host metrics collector is not running for this server</span>") + "</div>" + (ms.length ? spark(ms.map((x) => x.cpu_pct), "#e0a100") : ""));
+      rows.push("<div><b>Builds</b> " + m.builds.count + " in this period" + (m.builds.count ? " · " + m.builds.failed + " failed" + (m.builds.avg_ms != null ? " · average " + Math.round(m.builds.avg_ms / 1000) + " s" : "") : "") + "</div>");
+      m.certificates.forEach((c) => rows.push("<div><b>Certificate</b> <code>" + esc(c.hostname) + "</code> " + (c.expires_at ? "expires " + esc(c.expires_at.slice(0, 10)) : "<span class='muted'>" + esc(c.error || "not checked") + "</span>") + "</div>"));
+      const open = m.alerts.filter((a) => a.state === "open");
+      rows.push("<div><b>Alerts</b> " + (open.length ? open.map((a) => esc(a.kind) + " (" + esc(a.detail) + ", since " + esc(timeAgo(a.opened_at)) + ")").join(" · ") : "<span class='muted'>none open</span>") + "</div>");
+      body.innerHTML = rows.map((r) => "<div style='margin-bottom:10px'>" + r + "</div>").join("");
+    }
+    sel.onchange = load;
+    await load();
     return card;
   }
 
@@ -3369,11 +3411,11 @@
     const d = await Api.get("/api/admin/overview");
     K.setNav("platform");
     K.setCrumbs([{ label: "Platform" }]);
-    const tab = ["deployments", "queue", "settings", "projects", "system"].includes(params.t) ? params.t : "overview";
+    const tab = ["deployments", "queue", "settings", "projects", "system", "status"].includes(params.t) ? params.t : "overview";
     const head = K.pageHead("Platform", "Everything running on this Codeskys instance.");
     const tabs = el("div", "tabs");
     [["overview", "Overview"], ["deployments", "Deployments"], ["projects", "Projects"],
-     ["queue", "Queue"], ["system", "Server & capacity"], ["settings", "Settings"]].forEach(([k, label]) => {
+     ["queue", "Queue"], ["system", "Server & capacity"], ["status", "Status & incidents"], ["settings", "Settings"]].forEach(([k, label]) => {
       const a = el("a", k === tab ? "on" : "", label);
       a.href = "#/platform" + (k === "overview" ? "" : "?t=" + k);
       tabs.append(a);
@@ -3385,8 +3427,57 @@
     else if (tab === "projects") await platformProjects(body);
     else if (tab === "queue") await platformQueue(body);
     else if (tab === "system") await platformSystem(body);
+    else if (tab === "status") await platformStatus(body);
     else platformSettings(body, d);
   });
+
+  // Component checks, open alerts and incidents (kova.monitor). The public page is /status.
+  async function platformStatus(body) {
+    const r = await Api.get("/api/admin/monitoring");
+    const comps = el("div", "card card-pad");
+    comps.innerHTML = "<h3 style='margin:0 0 10px'>Components <a class='small' href='/status' target='_blank' rel='noopener'>public page</a></h3>" +
+      (r.components.length ? r.components.map((c) => "<div>" + esc(c.name) + ": <b>" + (c.state === "operational" ? "operational" : "outage") + "</b> · " +
+        (c.uptime_percent == null ? "—" : c.uptime_percent + " %") + " over 30 days · checked " + esc(timeAgo(c.checked_at)) + "</div>").join("")
+        : "<div class='muted small'>No component checks yet; the worker runs them every few minutes.</div>");
+    body.append(comps);
+    const al = el("div", "card card-pad"); al.style.marginTop = "16px";
+    al.innerHTML = "<h3 style='margin:0 0 10px'>Open alerts</h3>" + (r.open_alerts.length ? r.open_alerts.map((a) =>
+      "<div>" + esc(a.kind) + " · " + esc(a.slug || a.subject) + " · " + esc(a.detail) + " · since " + esc(timeAgo(a.opened_at)) + "</div>").join("")
+      : "<div class='muted small'>None.</div>");
+    body.append(al);
+    const form = el("form", "card card-pad"); form.style.marginTop = "16px";
+    form.innerHTML = "<h3 style='margin:0 0 10px'>New incident or maintenance</h3>" +
+      "<div class='grid-2'><select class='input' name='kind'><option value='incident'>Incident</option><option value='maintenance'>Maintenance</option></select>" +
+      "<select class='input' name='impact'><option>none</option><option selected>minor</option><option>major</option><option>critical</option></select></div>" +
+      "<input class='input' name='title' maxlength='200' placeholder='Title' required style='margin-top:8px'>" +
+      "<textarea class='input' name='body' rows='3' maxlength='4000' placeholder='First update (shown publicly)' required style='margin-top:8px'></textarea>" +
+      "<label class='small'><input type='checkbox' name='notify'> Notify every project owner (major/critical incidents and maintenance only)</label>" +
+      "<div style='margin-top:8px'><button class='btn primary'>Publish</button></div>";
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      try {
+        await Api.post("/api/admin/incidents", { kind: f.get("kind"), impact: f.get("impact"), title: f.get("title"), body: f.get("body"), notify: !!f.get("notify") });
+        toast("Published"); K.render();
+      } catch (err) { toast(err.message, "error"); }
+    };
+    body.append(form);
+    r.incidents.forEach((i) => {
+      const states = i.kind === "maintenance" ? ["scheduled", "in_progress", "completed"] : ["investigating", "identified", "monitoring", "resolved"];
+      const c = el("form", "card card-pad"); c.style.marginTop = "16px";
+      c.innerHTML = "<h3 style='margin:0 0 6px'>" + esc(i.title) + "</h3><div class='muted small'>" + esc(i.kind) + " · " + esc(i.status.replace("_", " ")) + " · " + esc(i.impact) + " impact</div>" +
+        i.updates.map((u) => "<p class='small'><span class='muted'>" + esc(u.ts) + " · " + esc(u.status.replace("_", " ")) + "</span><br>" + esc(u.body) + "</p>").join("") +
+        (i.resolved_at ? "" : "<div class='grid-2'><select class='input' name='status'>" + states.map((s) => "<option" + (s === i.status ? " selected" : "") + ">" + s + "</option>").join("") + "</select>" +
+          "<input class='input' name='body' maxlength='4000' placeholder='Update text' required></div><div style='margin-top:8px'><button class='btn'>Post update</button></div>");
+      c.onsubmit = async (e) => {
+        e.preventDefault();
+        const f = new FormData(c);
+        try { await Api.post("/api/admin/incidents/" + i.id + "/updates", { status: f.get("status"), body: f.get("body") }); toast("Updated"); K.render(); }
+        catch (err) { toast(err.message, "error"); }
+      };
+      body.append(c);
+    });
+  }
 
   // Real host numbers from /proc and statvfs, plus capacity estimates with their assumptions.
   async function platformSystem(body) {

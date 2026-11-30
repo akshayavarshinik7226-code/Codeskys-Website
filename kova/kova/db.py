@@ -628,6 +628,51 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_managed_database_usage ON managed_database_usage(database_id, ts);
     """,
+    # 19: monitoring and the public status page (kova.monitor). Additive only.
+    """
+    CREATE TABLE uptime_checks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        ts TEXT NOT NULL, ok INTEGER NOT NULL, status_code INTEGER, latency_ms INTEGER, error TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX idx_uptime_checks ON uptime_checks(project_id, ts);
+    CREATE TABLE monitor_alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL, subject TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('open','closed')),
+        detail TEXT NOT NULL DEFAULT '', opened_at TEXT NOT NULL, closed_at TEXT
+    );
+    CREATE INDEX idx_monitor_alerts ON monitor_alerts(project_id, state);
+    CREATE TABLE component_checks (component TEXT NOT NULL, ts TEXT NOT NULL, ok INTEGER NOT NULL, latency_ms INTEGER,
+                                   detail TEXT NOT NULL DEFAULT '');
+    CREATE INDEX idx_component_checks ON component_checks(component, ts);
+    CREATE TABLE ssl_checks (hostname TEXT PRIMARY KEY COLLATE NOCASE, checked_at TEXT NOT NULL, expires_at TEXT,
+                             error TEXT NOT NULL DEFAULT '');
+    CREATE TABLE incidents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('incident','maintenance')),
+        title TEXT NOT NULL, impact TEXT NOT NULL, status TEXT NOT NULL, components TEXT NOT NULL DEFAULT '',
+        starts_at TEXT, ends_at TEXT, created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT
+    );
+    CREATE TABLE incident_updates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+        ts TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL, created_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+    );
+    CREATE TABLE app_metrics (
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        ts TEXT NOT NULL, cpu_pct REAL, mem_bytes INTEGER, mem_limit INTEGER, net_rx INTEGER, net_tx INTEGER,
+        blk_read INTEGER, blk_write INTEGER, containers INTEGER
+    );
+    CREATE INDEX idx_app_metrics ON app_metrics(project_id, ts);
+    CREATE TABLE site_traffic (
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        hour TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, errors_4xx INTEGER NOT NULL DEFAULT 0,
+        errors_5xx INTEGER NOT NULL DEFAULT 0, bytes_out INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (project_id, hour)
+    );
+    """,
 ]
 
 

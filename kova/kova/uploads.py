@@ -678,6 +678,7 @@ def serve_site(slug: str, subpath: str):
     root = safe_site_path(current_app.config, dep["source_dir"])
     if root is None or not root.is_dir():
         return _not_live(project)
+    g.traffic_project_id = project["id"]            # kova.monitor counts requests, errors and bytes per hour
     from .statichost import HASHED, headers_for, match_rule
     path = "/" + subpath.strip("/")
     if "\x00" in path or "\\" in path:
