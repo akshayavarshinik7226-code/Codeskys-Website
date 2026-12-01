@@ -72,6 +72,7 @@ def list_volumes(slug):
     count, mb = limits(db, owner)
     rows = db.execute("SELECT * FROM project_volumes WHERE project_id = ? AND status != 'deleted' ORDER BY id", (p["id"],)).fetchall()
     return jsonify(volumes=[_public(v, p["slug"]) for v in rows], limit={"volumes": count, "total_mb": mb},
+                   enabled=bool(current_app.config.get("VOLUMES_ENABLED")),
                    applies=p["source_type"] != "upload" or p["provider"] != "static")
 
 
@@ -86,6 +87,8 @@ def create_volume(slug):
     p = _project(slug, "developer")
     if p is None:
         return jsonify(error="Project not found."), 404
+    if not current_app.config.get("VOLUMES_ENABLED"):
+        return jsonify(error="Persistent volumes are not available on this server yet."), 409
     d, db = request.get_json(silent=True) or {}, get_db()
     name, mount = str(d.get("name") or "").strip(), str(d.get("mount_path") or "").strip()
     if not NAME.match(name):

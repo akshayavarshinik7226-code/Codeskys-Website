@@ -175,10 +175,14 @@ def ensure_build_minutes(db, owner):
         raise plans.PlanBlocked(message)
 
 
-def admit(conn, dep, project) -> bool:
-    """May this queued deployment start now? If not, re-queue it to wait for a build slot."""
+def admit(conn, dep, project, cfg=None) -> bool:
+    """May this queued deployment start now? If not, re-queue it to wait for a build slot.
+    In report mode (KOVA_CONCURRENCY_MODE=report, the default) it always may."""
     from . import plans
     from .jobs import enqueue
+    cfg = cfg if cfg is not None else _cfg()
+    if (cfg.get("CONCURRENCY_MODE") or "report") != "enforce":
+        return True
     owner = conn.execute("SELECT * FROM users WHERE id = ?", (project["owner_id"],)).fetchone()
     if owner is None or plans.is_admin(owner):
         return True

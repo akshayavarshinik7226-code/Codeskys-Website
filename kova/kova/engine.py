@@ -545,7 +545,7 @@ def run_deployment(conn, app_config, payload, beat):
         _finish(conn, dep, project, "cancelled")
         return
     from .entitlements import admit
-    if not dep["started_at"] and not admit(conn, dep, project):
+    if not dep["started_at"] and not admit(conn, dep, project, app_config):
         return                                  # stays queued until the owner has a free build slot
     if not dep["started_at"]:
         _set(conn, dep_id, status="building", stage="initializing", started_at=utcnow())
@@ -1181,7 +1181,7 @@ def _run_coolify_compose(conn, app_config, api, s, dep, project, domain, beat, p
     except composegen.ComposeError as exc:
         raise CoolifyError(f"Could not prepare the deployment: {exc}.") from None
     from . import volumes as project_volumes
-    attached = project_volumes.active_for(conn, project["id"])
+    attached = project_volumes.active_for(conn, project["id"]) if app_config.get("VOLUMES_ENABLED") else []
     if attached:
         try:
             doc = composegen.with_volumes(doc, volumes=[(project_volumes.volume_name(project["slug"], v["name"]), v["mount_path"])

@@ -45,6 +45,7 @@ class Api(PlatformCase):
     def setUp(self):
         super().setUp()
         self.app.config["METRICS_INGEST_TOKEN"] = "v" * 32
+        self.app.config["VOLUMES_ENABLED"] = True
         self.as_student()
         self.create(deploy=False)
 
@@ -86,6 +87,12 @@ class Api(PlatformCase):
         for bad in ([("csv-x", "/data"), ("csv-y", "/data")], [("bad name!", "/data")], [("csv-x", "/data/../etc")]):
             with self.assertRaises(composegen.ComposeError):
                 composegen.with_volumes(_service_doc(), volumes=bad)
+
+    def test_off_by_default(self):
+        self.app.config["VOLUMES_ENABLED"] = False
+        r = self.call("post", "/api/projects/web-app/volumes", {"name": "data", "mount_path": "/data"})
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(self.client.get("/api/projects/web-app/volumes").get_json()["enabled"])
 
     def test_outsiders_and_viewers(self):
         from kova.users import create_user

@@ -232,6 +232,11 @@ def build_config() -> dict:
         "PIPELINE_PARALLEL": int(os.environ.get("KOVA_PIPELINE_PARALLEL", "2")),
         "PIPELINE_ARTIFACT_DAYS": int(os.environ.get("KOVA_PIPELINE_ARTIFACT_DAYS", "7")),
         "PIPELINE_RUN_TIMEOUT": int(os.environ.get("KOVA_PIPELINE_RUN_TIMEOUT", "7200")),
+        # Release safety (production 2026-12): new restrictions and unverified services are opt-in.
+        # CONCURRENCY_MODE "report" (default) never makes a deployment wait; "enforce" queues it for a slot.
+        "CONCURRENCY_MODE": os.environ.get("KOVA_CONCURRENCY_MODE", "report").strip().lower(),
+        # Persistent volumes change the generated compose file; off until verified on this Coolify.
+        "VOLUMES_ENABLED": os.environ.get("KOVA_VOLUMES", "0") == "1",
         "BUILD_MINUTES_MODE": os.environ.get("KOVA_BUILD_MINUTES_MODE", "report").strip().lower(),
         "BUILD_MINUTES_GRACE_PCT": int(os.environ.get("KOVA_BUILD_MINUTES_GRACE_PCT", "10")),
         "BUILD_MINUTES_ENFORCE_FROM": os.environ.get("KOVA_BUILD_MINUTES_ENFORCE_FROM", "").strip(),

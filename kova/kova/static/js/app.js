@@ -2476,7 +2476,8 @@
     const body = el("div", "card-pad stack"); card.append(body);
     let d;
     try { d = await Api.get("/api/projects/" + p.slug + "/volumes"); } catch (e) { body.append(el("div", "muted", esc(e.message))); return card; }
-    const canEdit = p.my_role !== "viewer", admin = p.my_role === "owner" || p.my_role === "admin";
+    if (!d.enabled && !d.volumes.length) { body.append(el("div", "muted small", "Persistent volumes are not available on this Codeskys server yet.")); return card; }
+    const canEdit = p.my_role !== "viewer" && d.enabled, admin = p.my_role === "owner" || p.my_role === "admin";
     if (!d.volumes.length) body.append(el("div", "muted small", "No volumes. Your plan allows " + d.limit.volumes + " volume(s), " + d.limit.total_mb + " MB per project."));
     d.volumes.forEach((v) => {
       const row = el("div", "row small", "<div style='flex:1'><b>" + esc(v.name) + "</b> at <code>" + esc(v.mount_path) + "</code><div class='muted'>" + v.size_mb + " MB · " + esc(v.status) +

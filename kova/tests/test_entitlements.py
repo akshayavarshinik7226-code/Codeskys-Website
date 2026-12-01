@@ -81,7 +81,15 @@ class Entitlements(PlatformCase):
         self.assertEqual(entitlements.check_alerts(self.conn, owner), [("bandwidth", 80), ("bandwidth", 100)])
         self.assertEqual(self.call("post", "/api/projects/web-app/deploy").status_code, 201)   # nothing is blocked
 
+    def test_concurrency_is_report_only_by_default(self):
+        self.burn_minutes(1)
+        self.conn.execute("UPDATE deployments SET status = 'building', started_at = ? WHERE project_id = ?", (utcnow(), self.pid))
+        self.conn.commit()
+        dep_id = self.call("post", "/api/projects/web-app/deploy").get_json()["deployment"]["id"]
+        self.assertEqual(self.wait(dep_id)["status"], "ready")                  # not made to wait
+
     def test_concurrent_builds_wait_for_a_slot(self):
+        self.app.config.update(CONCURRENCY_MODE="enforce")
         # another build of this owner is running
         self.burn_minutes(1)
         self.conn.execute("UPDATE deployments SET status = 'building', started_at = ? WHERE project_id = ?", (utcnow(), self.pid))
