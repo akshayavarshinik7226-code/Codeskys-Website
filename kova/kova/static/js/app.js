@@ -1807,8 +1807,78 @@
       pad.append(mem.field, cpu.field, save);
     } else pad.append(el("p", "muted small", "Build resource ceilings are managed by the Codeskys administrator."));
     card.append(pad); body.append(card);
-    const note = el("div", "callout warn"); note.innerHTML = svg("info") + "<div>Actual CPU and memory consumption is only available when the deployment provider exposes metrics. The values above are configured limits, not live usage measurements.</div>"; body.append(note);
+    body.append(await computeUsageCard(p));
   }));
+
+  // Live resource usage of the project's containers (kova.monitor.compute_report): measured by the host
+  // collector from Docker, refreshed every 15 s while the page is open. Never shows a value it did not measure.
+  async function computeUsageCard(p) {
+    const card = el("div", "card");
+    const head = el("div", "card-head", "<div><h3>Resource usage</h3><p>Measured from the running containers by Codeskys.</p></div><div class='actions'></div>");
+    const badge = el("span", "badge"); const sel = el("select", "input"); sel.style.maxWidth = "120px";
+    [["1h", "1 hour"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]].forEach(([v, t]) => { const o = el("option"); o.value = v; o.textContent = t; sel.append(o); });
+    sel.value = "1h";
+    $(".actions", head).append(badge, sel); card.append(head);
+    const pad = el("div", "card-pad stack"); card.append(pad);
+    const route = location.hash;
+    const bytes = (n) => n == null ? "—" : n >= 1073741824 ? (n / 1073741824).toFixed(2) + " GB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.round(n / 1024) + " KB";
+    const rate = (n) => n == null ? "—" : n >= 1048576 ? (n / 1048576).toFixed(2) + " MB/s" : n >= 1024 ? (n / 1024).toFixed(1) + " KB/s" : Math.round(n) + " B/s";
+    const pct = (n) => n == null ? "—" : n + " %";
+    const uptime = (s) => s == null ? "—" : s >= 86400 ? Math.floor(s / 86400) + " d " + Math.floor(s % 86400 / 3600) + " h" : s >= 3600 ? Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min" : Math.floor(s / 60) + " min";
+    const chart = (title, pts, fmt) => {
+      const vals = pts.filter((x) => x.v != null);
+      const box = el("div", "card card-pad"); box.style.minWidth = "0";
+      box.innerHTML = "<div class='row small' style='justify-content:space-between'><b>" + esc(title) + "</b><span class='muted'>" +
+        (vals.length ? "peak " + esc(fmt(Math.max(...vals.map((x) => x.v)))) : "") + "</span></div>" +
+        (vals.length > 1 ? lineChart(vals) : "<div class='muted small' style='padding:24px 0'>Not enough samples yet for a graph.</div>");
+      return box;
+    };
+    const STATES = { live: ["live", "Live"], collecting: ["warn", "Collecting data"], collector_offline: ["bad", "Metrics collector offline"], not_deployed: ["", "Not deployed"] };
+    async function load(first) {
+      if (!location.hash.startsWith(route.split("?")[0])) return false;
+      let d;
+      try { d = await Api.get("/api/projects/" + p.slug + "/compute?range=" + sel.value); }
+      catch (e) { if (first) pad.innerHTML = "<div class='muted'>" + esc(e.message) + "</div>"; return true; }
+      const [cls, label] = STATES[d.state] || ["", d.state];
+      badge.className = "badge " + cls; badge.textContent = label + (d.state === "live" && d.latest ? " · " + d.latest.age_s + " s ago" : "");
+      pad.innerHTML = "";
+      if (d.state === "not_deployed") { pad.append(emptyState("deployments", "No running app yet", "Deploy this project to see its live CPU, memory, disk and network use.", K.btn("Deploy", { cls: "accent", icon: "rocket", onClick: () => openDeployModal(p) }))); return true; }
+      if (!d.latest) {
+        pad.append(el("p", "muted", d.state === "collector_offline" ? "The metrics collector on the server is not sending measurements, so no usage can be shown. Configured limits are listed above." :
+          "Collecting data: the first measurement arrives within a minute of the app running. This page refreshes on its own."));
+        return true;
+      }
+      const l = d.latest, pk = d.peaks || {};
+      if (d.state === "collector_offline") pad.append(el("div", "callout warn", svg("alert") + "<div>No new measurements for " + uptime(l.age_s) + ". The values below are the last ones received.</div>"));
+      const stats = el("div", "stats");
+      stats.append(
+        stat("bolt", "CPU", pct(l.cpu_of_limit_pct ?? l.cpu_pct), l.cpu_limit ? "of " + l.cpu_limit + " CPU allocated · peak " + pct(pk.cpu_of_limit_pct) : "of one CPU · peak " + pct(pk.cpu_pct)),
+        stat("cube", "Memory", bytes(l.mem_bytes), (l.mem_limit ? l.mem_pct + " % of " + bytes(l.mem_limit) : "no limit") + " · peak " + bytes(pk.mem_bytes)),
+        stat("download", "Network in", rate(l.net_rx_rate), bytes(l.net_rx) + " since start"),
+        stat("upload", "Network out", rate(l.net_tx_rate), bytes(l.net_tx) + " since start"));
+      const stats2 = el("div", "stats");
+      stats2.append(
+        stat("clock", "Uptime", uptime(l.uptime_s), l.containers + (l.containers === 1 ? " container" : " containers")),
+        stat("history", "Restarts", l.restarts == null ? "—" : String(l.restarts), "since the container was created"),
+        stat("check", "Health", l.health ? l.health[0].toUpperCase() + l.health.slice(1) : "—", "reported by Docker"),
+        stat("folder", "Disk written", bytes(l.disk_bytes), (l.pids == null ? "" : l.pids + (l.pids === 1 ? " process" : " processes"))));
+      pad.append(stats, stats2);
+      const enforced = d.enforced || {};
+      pad.append(el("div", "muted small", "Limits enforced by Docker on the container: " + (enforced.cpus ? enforced.cpus + " CPU" : "no CPU limit") + ", " +
+        (enforced.memory_bytes ? bytes(enforced.memory_bytes) + " memory" : "no memory limit") + ". " + d.samples + " samples in this period, kept for " + d.keep_days + " days."));
+      const grid = el("div", "layout-2"); grid.style.gap = "12px";
+      grid.append(chart("CPU (% of allocation)", d.series.map((x) => ({ v: x.cpu_of_limit_pct ?? x.cpu_pct })), (v) => v + " %"),
+        chart("Memory", d.series.map((x) => ({ v: x.mem_bytes })), bytes));
+      const grid2 = el("div", "layout-2"); grid2.style.gap = "12px";
+      grid2.append(chart("Network in", d.series.map((x) => ({ v: x.net_rx_rate })), rate), chart("Network out", d.series.map((x) => ({ v: x.net_tx_rate })), rate));
+      pad.append(grid, grid2);
+      return true;
+    }
+    sel.onchange = () => load(true);
+    await load(true);
+    const timer = setInterval(async () => { if (!(await load(false))) clearInterval(timer); }, 15000);
+    return card;
+  }
 
   K.route("projects/:slug/observability", (a) => projectShell(a.slug, "observability", async (p, body) => {
     const d = await Api.get("/api/analytics?days=30&project=" + encodeURIComponent(p.slug));

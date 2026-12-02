@@ -34,12 +34,27 @@ class Collector(unittest.TestCase):
                                                                                     512 * 1024 ** 2))
         self.assertEqual((s["net_rx"], s["net_tx"], s["blk_read"], s["blk_write"]), (1200, 3_400_000, 1_500_000, 0))
 
+    def test_parse_inspect_limits_state_and_sizes(self):
+        c = _collector()
+        info = c.parse_inspect('[{"Name": "/app-x", "RestartCount": 2, "HostConfig": {"NanoCpus": 500000000, '
+                               '"Memory": 536870912}, "State": {"Running": true, "StartedAt": "2026-12-02T10:00:00.123456789Z", '
+                               '"Health": {"Status": "healthy"}}}, {"Name": "/old", "HostConfig": {"CpuQuota": 50000, '
+                               '"CpuPeriod": 100000}, "State": {"Running": false, "Status": "exited", '
+                               '"StartedAt": "0001-01-01T00:00:00Z"}}]', now=1796205600 + 90)
+        self.assertEqual(info["app-x"], {"cpu_limit": 0.5, "mem_limit_set": 536870912, "restarts": 2, "uptime_s": 90,
+                                         "health": "healthy"})
+        self.assertEqual((info["old"]["cpu_limit"], info["old"]["uptime_s"], info["old"]["health"]), (0.5, None, "exited"))
+        self.assertEqual(c.parse_sizes('{"Names": "app-x", "Size": "8.98MB (virtual 814MB)"}'), {"app-x": 8_980_000})
+        self.assertEqual(c.parse('{"Name": "a", "CPUPerc": "1%", "MemUsage": "1MiB / 2MiB", "PIDs": "17"}')[0]["pids"], 17)
+
     @unittest.skipUnless(shutil.which("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0,
                          "Docker is not running")
     def test_samples_real_containers(self):
-        samples = _collector().sample("")
+        samples = _collector().sample("", with_disk=True)
         self.assertTrue(samples, "no running containers to sample")
         self.assertTrue(all(s["mem_limit"] > 0 for s in samples))
+        self.assertTrue(all(s.get("uptime_s") is not None and "restarts" in s and s.get("health") for s in samples))
+        self.assertTrue(any(s.get("disk_bytes") is not None for s in samples))
 
 
 class _Site(BaseHTTPRequestHandler):
@@ -215,6 +230,62 @@ class Monitoring(PlatformCase):
         self.login("eve@example.test", "eve-password-12345", client=eve)
         self.assertEqual(eve.get("/api/projects/web-app/monitoring").status_code, 404)
         self.assertEqual(eve.get("/api/admin/monitoring").status_code, 403)
+
+    def _ingest(self, ts, **fields):
+        sample = {"name": "app-svc9x8y7", "cpu_pct": 10, "mem_bytes": 100 * 2 ** 20, "mem_limit": 512 * 2 ** 20,
+                  "net_rx": 0, "net_tx": 0, "blk_read": 0, "blk_write": 0} | fields
+        monitor.ingest(self.conn, [sample])
+        self.conn.execute("UPDATE app_metrics SET ts = ? WHERE ts = (SELECT MAX(ts) FROM app_metrics) AND rowid = "
+                          "(SELECT MAX(rowid) FROM app_metrics)", (ts,))
+        self.conn.commit()
+
+    def test_compute_states_live_values_rates_and_peaks(self):
+        r = self.client.get("/api/projects/web-app/compute").get_json()
+        self.assertEqual(r["state"], "not_deployed")                     # no Coolify app: nothing to measure
+        self.conn.execute("UPDATE projects SET provider_ref = 'svc9x8y7' WHERE id = ?", (self.pid,))
+        self.conn.commit()
+        r = self.client.get("/api/projects/web-app/compute").get_json()
+        self.assertEqual((r["state"], r["latest"], r["series"]), ("collector_offline", None, []))
+        now = datetime.now(timezone.utc)
+        t = [(now - timedelta(seconds=s)).isoformat(timespec="seconds") for s in (180, 120, 60)]
+        self._ingest(t[0], cpu_pct=20, net_rx=1000, net_tx=2000, cpu_limit=0.5, pids=4, restarts=0, uptime_s=600,
+                     health="running", disk_bytes=4096)
+        self._ingest(t[1], cpu_pct=40, mem_bytes=300 * 2 ** 20, net_rx=7000, net_tx=2600, cpu_limit=0.5, pids=6,
+                     restarts=0, uptime_s=660, health="running")
+        self._ingest(t[2], cpu_pct=10, net_rx=50, net_tx=10, cpu_limit=0.5, pids=5, restarts=1, uptime_s=5,
+                     health="starting")                                  # restarted: counters start again
+        r = self.client.get("/api/projects/web-app/compute?range=1h").get_json()
+        self.assertEqual(r["state"], "live")
+        l = r["latest"]
+        self.assertEqual((l["cpu_pct"], l["cpu_of_limit_pct"], l["restarts"], l["uptime_s"], l["health"]), (10, 20.0, 1, 5, "starting"))
+        self.assertEqual(l["disk_bytes"], 4096)                          # last measured disk value is carried
+        self.assertIsNone(l["net_rx_rate"])                              # never a negative rate after a restart
+        self.assertEqual(r["peaks"]["cpu_of_limit_pct"], 80.0)
+        self.assertEqual(r["peaks"]["mem_bytes"], 300 * 2 ** 20)
+        self.assertEqual(r["peaks"]["net_rx_rate"], 100.0)               # (7000 - 1000) bytes / 60 s
+        self.assertEqual(r["enforced"], {"cpus": 0.5, "memory_bytes": 512 * 2 ** 20})
+        self.assertEqual(len(r["series"]), 3)
+
+    def test_compute_keeps_unknown_fields_empty_and_worst_health(self):
+        self.conn.execute("UPDATE projects SET provider_ref = 'svc9x8y7' WHERE id = ?", (self.pid,))
+        self.conn.commit()
+        monitor.ingest(self.conn, [{"name": "web-svc9x8y7", "cpu_pct": 1, "mem_bytes": 1, "mem_limit": 2, "health": "healthy",
+                                    "uptime_s": 100},
+                                   {"name": "worker-svc9x8y7", "cpu_pct": 2, "mem_bytes": 1, "mem_limit": 2, "health": "unhealthy",
+                                    "uptime_s": 50, "pids": "x"}])
+        row = self.conn.execute("SELECT containers, health, uptime_s, pids, disk_bytes, cpu_limit FROM app_metrics").fetchone()
+        self.assertEqual(tuple(row), (2, "unhealthy", 50, None, None, None))
+
+    def test_other_students_cannot_read_compute(self):
+        from kova.db import connect
+        from kova.users import create_user
+        conn = connect(self.app.config["DATABASE"])
+        create_user(conn, "eve@example.test", "Eve", "eve-password-12345", "student")
+        conn.close()
+        eve = self.app.test_client()
+        self.login("eve@example.test", "eve-password-12345", client=eve)
+        self.assertEqual(eve.get("/api/projects/web-app/compute").status_code, 404)
+        self.assertEqual(self.app.test_client().get("/api/projects/web-app/compute").status_code, 401)
 
     def test_retention_prunes_old_rows(self):
         self.conn.execute("INSERT INTO uptime_checks (project_id, ts, ok) VALUES (?, '2020-01-01T00:00:00+00:00', 1)",

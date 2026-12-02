@@ -312,6 +312,21 @@ def _count(resp):
 
 # ---------------------------------------------------------------- container metrics (host collector)
 
+# Worst wins when a project has several containers. Docker reports healthy/starting/unhealthy for
+# containers with a health check, otherwise the plain state (running, restarting, exited...).
+HEALTH_RANK = {"healthy": 0, "running": 0, "starting": 1, "created": 1, "paused": 2, "restarting": 3,
+               "unhealthy": 4, "exited": 4, "dead": 4}
+
+
+def _number(v, kind):
+    if v is None or v == "" or isinstance(v, bool):
+        return None
+    try:
+        n = kind(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
 def ingest(conn, samples: list) -> int:
     """Store collector samples. Each: {"name": container name, "cpu_pct", "mem_bytes", "mem_limit", "net_rx",
     "net_tx", "blk_read", "blk_write"}. Containers are matched to projects by their Coolify resource id."""
@@ -324,19 +339,36 @@ def ingest(conn, samples: list) -> int:
         if pid is None:
             continue
         acc = per_project.setdefault(pid, {"cpu_pct": 0.0, "mem_bytes": 0, "mem_limit": 0, "net_rx": 0, "net_tx": 0,
-                                           "blk_read": 0, "blk_write": 0, "containers": 0})
+                                           "blk_read": 0, "blk_write": 0, "containers": 0, "cpu_limit": None,
+                                           "pids": None, "restarts": None, "uptime_s": None, "health": None,
+                                           "disk_bytes": None})
         for k in ("cpu_pct", "mem_bytes", "mem_limit", "net_rx", "net_tx", "blk_read", "blk_write"):
             try:
                 acc[k] += float(s.get(k) or 0) if k == "cpu_pct" else int(s.get(k) or 0)
             except (TypeError, ValueError):
                 pass
+        # Optional fields (newer collectors): summed over the project's containers, uptime is the youngest
+        # container's, health the worst one. A field no container reported stays NULL (never invented).
+        for k in ("cpu_limit", "pids", "restarts", "disk_bytes"):
+            v = _number(s.get(k), float if k == "cpu_limit" else int)
+            if v is not None:
+                acc[k] = (acc[k] or 0) + v
+        up = _number(s.get("uptime_s"), int)
+        if up is not None:
+            acc["uptime_s"] = up if acc["uptime_s"] is None else min(acc["uptime_s"], up)
+        h = str(s.get("health") or "")[:20] or None
+        if h and HEALTH_RANK.get(h, 1) > HEALTH_RANK.get(acc["health"] or "", -1):
+            acc["health"] = h
         acc["containers"] += 1
     now = utcnow()
     for pid, m in per_project.items():
         conn.execute("INSERT INTO app_metrics (project_id, ts, cpu_pct, mem_bytes, mem_limit, net_rx, net_tx, blk_read, "
-                     "blk_write, containers) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     "blk_write, containers, cpu_limit, pids, restarts, uptime_s, health, disk_bytes) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (pid, now, round(m["cpu_pct"], 2), m["mem_bytes"], m["mem_limit"], m["net_rx"], m["net_tx"],
-                      m["blk_read"], m["blk_write"], m["containers"]))
+                      m["blk_read"], m["blk_write"], m["containers"],
+                      round(m["cpu_limit"], 3) if m["cpu_limit"] is not None else None, m["pids"], m["restarts"],
+                      m["uptime_s"], m["health"], m["disk_bytes"]))
         conn.commit()
         if m["mem_limit"] and m["mem_bytes"] > 0.9 * m["mem_limit"]:
             if _open_alert(conn, pid, "memory", "app", f"{m['mem_bytes'] // 1048576} MB of {m['mem_limit'] // 1048576} MB"):
@@ -433,6 +465,96 @@ def project_monitoring(slug):
         builds={"count": builds["n"] or 0, "failed": builds["failed"] or 0,
                 "avg_ms": round(builds["avg_ms"]) if builds["avg_ms"] is not None else None},
         certificates=[dict(c) for c in certs], alerts=[dict(a) for a in alerts])
+
+
+COLLECTOR_FRESH_S = 300        # no sample from anyone for this long: the host collector is not running
+MAX_POINTS = 240
+
+
+def _ts(text: str) -> float:
+    return datetime.fromisoformat(text).timestamp()
+
+
+def _rates(rows: list) -> list:
+    """Per-sample network rates (bytes/s) from the cumulative docker counters. A drop means the container
+    restarted (counters start again), so that interval has no rate rather than a negative or invented one."""
+    out, prev = [], None
+    for r in rows:
+        rx = tx = None
+        if prev is not None:
+            dt = _ts(r["ts"]) - _ts(prev["ts"])
+            if dt > 0 and r["net_rx"] >= prev["net_rx"] and r["net_tx"] >= prev["net_tx"]:
+                rx, tx = (r["net_rx"] - prev["net_rx"]) / dt, (r["net_tx"] - prev["net_tx"]) / dt
+        out.append((rx, tx))
+        prev = r
+    return out
+
+
+def _cpu_of_limit(cpu_pct, cpu_limit):
+    """docker stats CPU % is relative to one host CPU; as a share of the container's own CPU allowance."""
+    return round(cpu_pct / cpu_limit, 1) if cpu_pct is not None and cpu_limit else None
+
+
+def compute_report(db, p, hours: int) -> dict:
+    since = _iso(_now() - timedelta(hours=hours))
+    rows = db.execute("SELECT ts, cpu_pct, mem_bytes, mem_limit, net_rx, net_tx, blk_read, blk_write, containers, cpu_limit, "
+                      "pids, restarts, uptime_s, health, disk_bytes FROM app_metrics WHERE project_id = ? AND ts >= ? "
+                      "ORDER BY ts", (p["id"], since)).fetchall()
+    newest_any = db.execute("SELECT MAX(ts) FROM app_metrics").fetchone()[0]
+    collector = bool(newest_any) and (_now().timestamp() - _ts(newest_any)) < COLLECTOR_FRESH_S
+    allocated = {"cpus": p["limits_cpus"] or None, "memory": p["limits_memory"] or None}
+    if not p["provider_ref"]:
+        state = "not_deployed"
+    elif not collector:
+        state = "collector_offline"
+    elif not rows or (_now().timestamp() - _ts(rows[-1]["ts"])) > COLLECTOR_FRESH_S:
+        state = "collecting"
+    else:
+        state = "live"
+    rates = _rates(rows)
+    latest = None
+    if rows:
+        r = rows[-1]
+        latest = dict(r) | {
+            "age_s": int(_now().timestamp() - _ts(r["ts"])),
+            "cpu_of_limit_pct": _cpu_of_limit(r["cpu_pct"], r["cpu_limit"]),
+            "mem_pct": round(100 * r["mem_bytes"] / r["mem_limit"], 1) if r["mem_limit"] else None,
+            "net_rx_rate": rates[-1][0], "net_tx_rate": rates[-1][1]}
+        disk = next((x["disk_bytes"] for x in reversed(rows) if x["disk_bytes"] is not None), None)
+        latest["disk_bytes"] = disk
+    def peak(vals):
+        vals = [v for v in vals if v is not None]
+        return max(vals) if vals else None
+    peaks = {"cpu_pct": peak(r["cpu_pct"] for r in rows),
+             "cpu_of_limit_pct": peak(_cpu_of_limit(r["cpu_pct"], r["cpu_limit"]) for r in rows),
+             "mem_bytes": peak(r["mem_bytes"] for r in rows), "pids": peak(r["pids"] for r in rows),
+             "net_rx_rate": peak(x[0] for x in rates), "net_tx_rate": peak(x[1] for x in rates)} if rows else None
+    # Downsample to at most MAX_POINTS buckets: CPU averaged, memory and rates at their bucket maximum.
+    series = []
+    if rows:
+        size = max(1, -(-len(rows) // MAX_POINTS))
+        for i in range(0, len(rows), size):
+            chunk, rchunk = rows[i:i + size], rates[i:i + size]
+            cpus = [c["cpu_pct"] for c in chunk if c["cpu_pct"] is not None]
+            series.append({"ts": chunk[-1]["ts"], "cpu_pct": round(sum(cpus) / len(cpus), 2) if cpus else None,
+                           "cpu_of_limit_pct": _cpu_of_limit(sum(cpus) / len(cpus) if cpus else None, chunk[-1]["cpu_limit"]),
+                           "mem_bytes": peak(c["mem_bytes"] for c in chunk), "mem_limit": chunk[-1]["mem_limit"],
+                           "net_rx_rate": peak(x[0] for x in rchunk), "net_tx_rate": peak(x[1] for x in rchunk)})
+    return {"state": state, "range_hours": hours, "samples": len(rows), "allocated": allocated,
+            "enforced": {"cpus": latest["cpu_limit"] if latest else None, "memory_bytes": latest["mem_limit"] if latest else None},
+            "latest": latest, "peaks": peaks, "series": series,
+            "keep_days": int(current_app.config.get("METRICS_KEEP_DAYS", KEEP_DAYS))}
+
+
+@bp.get("/api/projects/<slug>/compute")
+@login_required
+def project_compute(slug):
+    from .projects import _load_project
+    p = _load_project(slug)
+    if p is None:
+        return jsonify(error="Project not found."), 404
+    hours, _ = _range()
+    return jsonify(compute_report(get_db(), p, hours))
 
 
 # ---------------------------------------------------------------- public status page and incidents

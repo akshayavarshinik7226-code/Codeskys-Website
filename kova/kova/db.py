@@ -863,6 +863,16 @@ MIGRATIONS = [
     CREATE INDEX idx_project_volumes ON project_volumes(project_id, status);
     CREATE TABLE deleted_volume_names (name TEXT NOT NULL, project_slug TEXT NOT NULL, deleted_at TEXT NOT NULL);
     """,
+    # 28: richer container metrics from the host collector (kova.monitor.ingest). Additive only: nullable
+    # columns, older samples simply have no value for them.
+    """
+    ALTER TABLE app_metrics ADD COLUMN cpu_limit REAL;
+    ALTER TABLE app_metrics ADD COLUMN pids INTEGER;
+    ALTER TABLE app_metrics ADD COLUMN restarts INTEGER;
+    ALTER TABLE app_metrics ADD COLUMN uptime_s INTEGER;
+    ALTER TABLE app_metrics ADD COLUMN health TEXT;
+    ALTER TABLE app_metrics ADD COLUMN disk_bytes INTEGER;
+    """,
 ]
 
 
