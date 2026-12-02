@@ -1735,15 +1735,6 @@
     if (setupText) wrap.append(el("div", "card-pad muted", setupText));
     return wrap;
   }
-  function featureUnavailable(body, title, description, requirements) {
-    const card = moduleHeader(title, description, "Requires integration", "");
-    const pad = el("div", "card-pad stack");
-    pad.append(el("p", "muted", "This module is not active on the current Codeskys instance. No demo data or fake operational status is shown."));
-    const req = el("div", "callout info");
-    req.innerHTML = svg("info") + "<div><b>What is needed</b><br>" + esc(requirements) + "</div>";
-    pad.append(req);
-    card.append(pad); body.append(card);
-  }
 
   K.route("projects/:slug/previews", (a) => projectShell(a.slug, "previews", async (p, body) => {
     const d = await Api.get("/api/projects/" + p.slug + "/deployments");
@@ -1891,7 +1882,8 @@
     if (d.durations.length) d.durations.slice().reverse().forEach((x) => pad.append(el("div", "row", "<span class='muted small'>" + esc(dateTime(x.at)) + "</span><b>" + esc(duration(x.ms)) + "</b><span class='muted small'>#" + x.id + "</span>")));
     else pad.append(el("p", "muted", "No completed deployment timing data yet."));
     card.append(pad); body.append(card);
-    const note = el("div", "callout info"); note.innerHTML = svg("info") + "<div>Available today: deployment counts, build outcomes, build duration and project activity. Not yet collected: live application traces, request-level latency, traffic, CPU or memory telemetry. Those require runtime instrumentation or provider metrics.</div>"; body.append(note);
+    body.append(await monitoringCard(p));
+    body.append(K.btn("Open live CPU, memory and network use", { cls: "ghost", icon: "bolt", href: "#/projects/" + p.slug + "/compute" }));
   }));
 
   K.route("projects/:slug/security", (a) => projectShell(a.slug, "security", async (p, body) => {
@@ -1917,16 +1909,16 @@
     const note = el("div", "callout info"); note.innerHTML = svg("info") + "<div>Codeskys account sign-in and project ownership are active. An end-user authentication service (for users of the website you deploy) is a separate product module and is not yet provided by Codeskys.</div>"; body.append(note);
   }));
 
+  // The infrastructure tabs show the working services (kova.dbservice, kova.objectstore, kova.volumes,
+  // kova.functions). Each card states plainly when its server-side service is not running.
   K.route("projects/:slug/database", (a) => projectShell(a.slug, "database", async (p, body) => {
-    featureUnavailable(body, "Managed database", "Provision and manage a database attached to this application.", "A database provider such as a self-hosted PostgreSQL service or a managed database API, plus isolated per-project provisioning and backup credentials.");
-    body.append(K.btn("Configure database connection variables", { cls: "accent", icon: "key", href: "#/projects/" + p.slug + "/env" }));
-    const warning = el("div", "callout warn"); warning.innerHTML = svg("info") + "<div>The SQLite database currently configured in Codeskys stores Codeskys's own metadata. It is not a managed database for your deployed application.</div>"; body.append(warning);
+    body.append(await databasesCard(p));
   }));
-  K.route("projects/:slug/storage", (a) => projectShell(a.slug, "storage", async (_p, body) => {
-    featureUnavailable(body, "Data & storage", "Manage object storage and persistent volumes for this project.", "An object storage or volume provider, storage credentials, lifecycle policies, access controls and backup configuration.");
+  K.route("projects/:slug/storage", (a) => projectShell(a.slug, "storage", async (p, body) => {
+    const stack = el("div", "stack"); stack.append(await storageCard(p), await volumesCard(p)); body.append(stack);
   }));
-  K.route("projects/:slug/functions", (a) => projectShell(a.slug, "functions", async (_p, body) => {
-    featureUnavailable(body, "Functions", "Deploy request handlers, scheduled jobs and background functions.", "A sandboxed function runtime and lifecycle controller. The current container deployment must not be mislabeled as serverless functions.");
+  K.route("projects/:slug/functions", (a) => projectShell(a.slug, "functions", async (p, body) => {
+    body.append(await functionsCard(p));
   }));
   K.route("projects/:slug/edge", (a) => projectShell(a.slug, "edge", async (p, body) => {
     // kova.siteperf: what Codeskys itself does for uploaded sites. A CDN is a separate, unavailable service.
@@ -1942,8 +1934,12 @@
       c.append(el("a", "link small", "Open the live site")); c.lastChild.href = base; c.lastChild.target = "_blank";
       body.append(c);
     }
-    const cdn = el("div"); cdn.style.marginTop = "16px"; body.append(cdn);
-    featureUnavailable(cdn, "Edge network", "Global content delivery from edge locations.", "A CDN/edge provider and domain delegation. Not set up for this Codeskys server.");
+    const proxy = el("div", "card card-pad stack"); proxy.style.marginTop = "16px";
+    proxy.innerHTML = "<h3 style='margin:0'>Routing and HTTPS</h3>" +
+      "<p class='muted small'>Requests reach this app through the Codeskys proxy on its server, with automatic HTTPS (Let’s Encrypt) and HTTP→HTTPS redirects. " +
+      "There is one server: this is not a multi-region CDN, and no edge locations are claimed.</p>";
+    proxy.append(kv("Live address", p.live_url ? "<a class='link' target='_blank' href='" + esc(p.live_url) + "'>" + esc(p.live_url) + "</a>" : "<span class='muted'>not deployed</span>"));
+    body.append(proxy);
   }));
   K.route("projects/:slug/docs", (a) => projectShell(a.slug, "docs", async (p, body) => {
     const card = el("div", "card");
@@ -4287,13 +4283,23 @@
     const items = [
       { id:"agents", icon:"⚙", title:"Agent runners", desc:"Queue, execute and recover deployment build jobs with worker leases, retries and build logs.", state:"Available", cls:"ready", action:"#/deployments", label:"View build activity", detail:"Codeskys's durable job worker runs deployment jobs and retries recoverable failures. It is not a general-purpose AI agent runner." },
       { id:"previews", icon:"◫", title:"Deploy previews", desc:"Create preview deployments alongside production and inspect their build status and logs.", state:"Available", cls:"ready", action:"#/projects", label:"Open projects", detail:"Preview deployments are supported by the existing project deployment workflow. Each preview is a separate deployment target." },
-      { id:"ai", icon:"✧", title:"AI gateway", desc:"A central gateway for routing and observing AI model requests from your applications.", state:"Provider required", cls:"setup", action:"", label:"View requirements", detail:"Not implemented yet. A real AI gateway needs provider credentials, secure proxying, usage metering, model routing and rate limits. No AI requests are routed by Codeskys today." },
-      { id:"functions", icon:"λ", title:"Functions", desc:"Run backend application code as managed functions with logs and deployment lifecycle.", state:"Runtime required", cls:"setup", action:"", label:"View requirements", detail:"Codeskys can deploy supported full-stack applications through its deployment engine, but it does not currently provide a separate serverless-functions runtime or function invocation API." },
-      { id:"database", icon:"▤", title:"Database", desc:"Connect application databases and manage credentials without exposing secrets.", state:"Database provider required", cls:"setup", action:"#/integrations", label:"Open integrations", detail:"Codeskys's own metadata database is SQLite. Per-project managed PostgreSQL or other database provisioning is not implemented. This needs a database provider and isolated credentials." },
+      { id:"ai", icon:"✧", title:"AI gateway", desc:"A central gateway for routing and observing AI model requests from your applications.", state:"Provider required", cls:"setup", action:"", label:"View requirements", detail:"The gateway (routing, token budgets, usage records) is built but off on this server: an administrator has to add an AI provider in Platform → AI gateway. No AI requests are routed until then." },
+      { id:"functions", icon:"λ", title:"Functions", desc:"Run backend application code as managed functions with logs and deployment lifecycle.", state:"Runtime required", cls:"setup", action:"", label:"View requirements", detail:"Functions (HTTP, scheduled, background) are built but need the isolated function runner, which is not running on this server yet." },
+      { id:"database", icon:"▤", title:"Database", desc:"Connect application databases and manage credentials without exposing secrets.", state:"Database provider required", cls:"setup", action:"#/integrations", label:"Open integrations", detail:"Managed PostgreSQL, pgvector, MySQL, MariaDB, Redis and MongoDB are built but need the shared database servers, which are not running on this server yet." },
       { id:"observability", icon:"⌁", title:"Observability", desc:"Track deployment volume, success rate, build performance, activity and logs.", state:"Available", cls:"ready", action:"#/analytics", label:"Open analytics", detail:"Codeskys provides deployment analytics, build duration metrics, activity history and per-deployment build logs. Application-level traces and live infrastructure metrics are not yet included." },
       { id:"security", icon:"◇", title:"Security", desc:"Account protection, access control, encrypted provider tokens, CSRF and rate limits.", state:"Available", cls:"ready", action:"#/settings?tab=security", label:"Open security settings", detail:"Codeskys includes password hashing, session protection, CSRF checks, role-based authorization, rate limiting and encrypted Git provider tokens. Environment-variable encryption and independent security review remain outstanding." },
       { id:"edge", icon:"◎", title:"Edge network", desc:"Serve applications through a distributed CDN with edge caching and routing.", state:"CDN required", cls:"setup", action:"#/integrations", label:"View integrations", detail:"Codeskys currently deploys through its configured deployment server. It does not operate a global edge network. A CDN or edge provider and DNS configuration are required." }
     ];
+    // Real state from the server (kova.status.capabilities), not fixed labels.
+    const caps = (await Api.get("/api/platform/status")).capabilities || {};
+    const live = (id, on, action, label, detail) => { const it = items.find((x) => x.id === id); if (on) Object.assign(it, { state: "Available", cls: "ready", action, label, detail }); };
+    live("ai", caps.ai, "#/projects", "Open a project", "AI requests go through the Codeskys gateway with per-plan token budgets and usage records.");
+    live("functions", caps.functions, "#/projects", "Open a project", "HTTP, scheduled and background functions run in an isolated runner with logs and versions.");
+    live("database", (caps.databases || []).length, "#/projects", "Open a project", "Managed " + (caps.databases || []).join(", ") + " with generated credentials, backups and private networking.");
+    const edge = items.find((x) => x.id === "edge");
+    Object.assign(edge, { title: "Proxy, HTTPS and caching", desc: "Routing, automatic HTTPS, compression, image resizing and cache purge on the Codeskys server.",
+      state: "Available · single server", cls: "ready", action: "#/projects", label: "Open a project",
+      detail: "Runs on one server. It is not a multi-region CDN." });
     const grid = el("div", "kova-feature-grid");
     items.forEach((it) => {
       const card = el("article", "card kova-feature-card");

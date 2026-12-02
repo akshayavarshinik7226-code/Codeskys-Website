@@ -86,7 +86,12 @@ SCREENS = [
     # (who, hash or path, expected texts, action)
     ("sam", "#/projects/web-app/settings", ["Monitoring", "People & access", "AI assistance", "Managed databases", "Object storage", "Persistent volumes", "Functions"], None),
     ("sam", "#/projects/web-app/pipelines", ["codeskys.yml", "Pipeline secrets", "Runs"], "pipeline"),
-    ("sam", "#/projects/web-app/edge", ["Edge network", "not active"], None),
+    ("sam", "#/projects/web-app/edge", ["Routing and HTTPS", "not a multi-region CDN"], None),
+    ("sam", "#/projects/web-app/database", ["Managed databases"], None),
+    ("sam", "#/projects/web-app/storage", ["Object storage", "Persistent volumes"], None),
+    ("sam", "#/projects/web-app/functions", ["Functions"], None),
+    ("sam", "#/projects/web-app/compute", ["Cloud compute", "Resource usage"], None),
+    ("sam", "#/projects/web-app/observability", ["Monitoring", "Deployment observability"], None),
     ("sam", "#/projects/web-app/forms", ["Apply"], None),
     ("sam", "#/settings?s=teams", ["Two-step sign-in", "Signed-in browsers", "Teams", "Capstone A"], "team"),
     ("sam", "#/billing", ["Current usage", "Build minutes", "not blocked"], None),

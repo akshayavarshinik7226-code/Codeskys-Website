@@ -276,6 +276,17 @@ class Monitoring(PlatformCase):
         row = self.conn.execute("SELECT containers, health, uptime_s, pids, disk_bytes, cpu_limit FROM app_metrics").fetchone()
         self.assertEqual(tuple(row), (2, "unhealthy", 50, None, None, None))
 
+    def test_platform_capabilities_follow_real_configuration(self):
+        caps = self.client.get("/api/platform/status").get_json()["capabilities"]
+        self.assertEqual(caps, {"deployments": False, "databases": [], "storage": False, "volumes": False,
+                                "functions": False, "pipelines": False, "ai": False, "metrics": False})
+        self.app.config.update(PIPELINES_RUNNER_URL="http://runner:9", PIPELINES_RUNNER_TOKEN="x" * 32, VOLUMES_ENABLED=True)
+        self.conn.execute("UPDATE projects SET provider_ref = 'svc9x8y7' WHERE id = ?", (self.pid,))
+        self.conn.commit()
+        monitor.ingest(self.conn, [{"name": "app-svc9x8y7", "cpu_pct": 1, "mem_bytes": 1, "mem_limit": 2}])
+        caps = self.client.get("/api/platform/status").get_json()["capabilities"]
+        self.assertTrue(caps["pipelines"] and caps["volumes"] and caps["metrics"])
+
     def test_other_students_cannot_read_compute(self):
         from kova.db import connect
         from kova.users import create_user

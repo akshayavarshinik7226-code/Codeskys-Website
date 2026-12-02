@@ -21,6 +21,26 @@ def health():
                    version=current_app.config["VERSION"], time=utcnow()), code
 
 
+def capabilities(db, cfg, provider_ready: bool) -> dict:
+    """Which optional services are actually running on this server, from each module's own check.
+    The dashboard uses this instead of fixed labels, so a feature is shown as working only when it is."""
+    from . import aigateway, functions, objectstore, pipelines
+    from .dbservice import availability
+    from .monitor import COLLECTOR_FRESH_S, _now, _ts
+    newest = db.execute("SELECT MAX(ts) FROM app_metrics").fetchone()[0]
+    ai = aigateway.enabled(cfg) and bool(aigateway.providers(db))
+    return {
+        "deployments": provider_ready,
+        "databases": sorted(e for e, v in availability(cfg).items() if v.get("available")),
+        "storage": objectstore.available(cfg)[0],
+        "volumes": bool(cfg.get("VOLUMES_ENABLED")),
+        "functions": functions.available(cfg)[0],
+        "pipelines": pipelines.runner_available(cfg),
+        "ai": ai,
+        "metrics": bool(newest) and (_now().timestamp() - _ts(newest)) < COLLECTOR_FRESH_S,
+    }
+
+
 @bp.get("/platform/status")
 @login_required
 def platform_status():
@@ -36,6 +56,7 @@ def platform_status():
     row = get_db().execute("SELECT COUNT(*) AS n FROM users").fetchone()
     is_admin = current_user()["role"] == "admin"
     out = dict(
+        capabilities=capabilities(get_db(), current_app.config, provider_ready=configured),
         platform=current_app.config["PLATFORM_NAME"],
         version=current_app.config["VERSION"],
         database={"ok": True},
