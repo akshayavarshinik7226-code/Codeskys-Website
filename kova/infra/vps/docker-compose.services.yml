@@ -100,7 +100,9 @@ services:
     image: redis:7.4-alpine
     container_name: codeskys-redis
     # ACL users live in /data/users.acl (ACL SAVE after every change), so they survive restarts.
-    entrypoint: ["sh", "-c", "touch /data/users.acl && exec redis-server --requirepass \"$$REDIS_ADMIN_PASSWORD\" --aclfile /data/users.acl --appendonly yes --maxmemory ${REDIS_MAXMEMORY:-192mb} --maxmemory-policy noeviction --maxclients ${REDIS_MAX_CLIENTS:-1000} --protected-mode yes"]
+    # Redis ignores --requirepass when it loads an ACL file, so the admin ("default") user's password hash is
+    # (re)written into the file at every start; tenant users kept there by ACL SAVE are left untouched.
+    entrypoint: ["sh", "-c", "touch /data/users.acl && sed -i '/^user default /d' /data/users.acl && echo \"user default on #$$(printf %s \"$$REDIS_ADMIN_PASSWORD\" | sha256sum | cut -d' ' -f1) ~* &* +@all\" >> /data/users.acl && exec redis-server --aclfile /data/users.acl --appendonly yes --maxmemory ${REDIS_MAXMEMORY:-192mb} --maxmemory-policy noeviction --maxclients ${REDIS_MAX_CLIENTS:-1000} --protected-mode yes"]
     environment:
       REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?set REDIS_ADMIN_PASSWORD}
     volumes: ["redis-data:/data"]
