@@ -52,12 +52,13 @@ services:
     environment:
       MARIADB_ROOT_PASSWORD: ${MYSQL_ADMIN_PASSWORD:?set MYSQL_ADMIN_PASSWORD in dbservice.env}
     command: ["--max-connections=${MYSQL_MAX_CONNECTIONS:-200}", "--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-128M}",
-              "--local-infile=0", "--secure-file-priv=/nonexistent"]
+              "--local-infile=0", "--secure-file-priv=/var/lib/mysql-files"]
     volumes: ["mysql-data:/var/lib/mysql"]
     networks: [codeskys-dbservice]
     mem_limit: ${MYSQL_MEMORY:-512m}
     cpus: ${MYSQL_CPUS:-1.0}
     pids_limit: 512
+    tmpfs: ["/var/lib/mysql-files:ro,size=64k,mode=0500"]   # empty + read-only: no file import/export (11.4.14+ refuses a missing path)
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]

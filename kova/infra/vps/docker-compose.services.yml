@@ -82,12 +82,13 @@ services:
     environment:
       MARIADB_ROOT_PASSWORD: ${MARIADB_ADMIN_PASSWORD:?set MARIADB_ADMIN_PASSWORD}
     command: ["--max-connections=${MARIADB_MAX_CONNECTIONS:-150}", "--innodb-buffer-pool-size=${MARIADB_BUFFER_POOL:-96M}",
-              "--performance-schema=OFF", "--local-infile=0", "--secure-file-priv=/nonexistent"]
+              "--performance-schema=OFF", "--local-infile=0", "--secure-file-priv=/var/lib/mysql-files"]
     volumes: ["mariadb-data:/var/lib/mysql"]
     ports: ["${BRIDGE_IP:-172.17.0.1}:53307:3306"]
     mem_limit: ${MARIADB_MEMORY:-384m}
     cpus: ${MARIADB_CPUS:-1.0}
     pids_limit: 512
+    tmpfs: ["/var/lib/mysql-files:ro,size=64k,mode=0500"]   # empty + read-only: no file import/export (11.4.14+ refuses a missing path)
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
