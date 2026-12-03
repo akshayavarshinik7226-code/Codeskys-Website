@@ -69,6 +69,28 @@ ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ENV_KEY = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 
 
+MAX_MEMORY = int(os.environ.get("CODESKYS_FN_MAX_MEMORY_MB", "1024"))
+MIN_FREE_MB = int(os.environ.get("CODESKYS_MIN_FREE_MB", "0"))     # keep this much host RAM available (0 = off)
+
+
+def mem_available_mb() -> int | None:
+    """MemAvailable from /proc/meminfo in MB, None where it cannot be read (not Linux)."""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        return None
+    return None
+
+
+def low_memory(want_mb: int) -> bool:
+    """True when starting a container of ``want_mb`` would leave less than MIN_FREE_MB of host RAM available."""
+    free = mem_available_mb()
+    return bool(MIN_FREE_MB) and free is not None and free - want_mb < MIN_FREE_MB
+
+
 def run(req: dict) -> dict:
     rt = RUNTIMES.get(req.get("runtime"))
     if rt is None:
@@ -78,7 +100,7 @@ def run(req: dict) -> dict:
         return {"status": "error", "error": "bad request"}
     env = {k: str(v)[:4096] for k, v in (req.get("env") or {}).items() if ENV_KEY.fullmatch(str(k))}
     timeout = max(1, min(int(req.get("timeout") or 10), 60))
-    memory = max(32, min(int(req.get("memory_mb") or 128), 1024))
+    memory = max(32, min(int(req.get("memory_mb") or 128), MAX_MEMORY))
     payload = json.dumps({"code": code, "event": req.get("event"), "env": env, "invocation_id": inv, "timeout": timeout})
     if len(payload) > MAX_CODE + MAX_EVENT:
         return {"status": "error", "error": "event too large"}
@@ -160,6 +182,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(400, {"error": "bad json"})
         if not self.slots.acquire(timeout=1):
             return self._reply(429, {"status": "busy", "error": "the runner is at capacity"})
+        if low_memory(max(32, min(int(req.get("memory_mb") or 128), MAX_MEMORY))):
+            self.slots.release()
+            return self._reply(429, {"status": "busy", "error": "the server is low on memory"})
         try:
             self._reply(200, run(req))
         finally:

@@ -1,0 +1,8 @@
+[Unit]
+Description=Re-check the Codeskys student firewall every minute (re-attaches it after a Docker or ufw reload, follows coolify-sentinel's address)
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

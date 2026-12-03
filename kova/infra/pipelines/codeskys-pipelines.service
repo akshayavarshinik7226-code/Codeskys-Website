@@ -5,7 +5,7 @@ Requires=docker.service
 
 [Service]
 EnvironmentFile=/etc/codeskys/pipelines.env
-ExecStart=/usr/bin/python3 /opt/codeskys-pipelines/runner.py --bind 172.17.0.1 --port 8791 --work /var/lib/codeskys-pipelines
+ExecStart=/usr/bin/python3 /opt/codeskys-infra/pipelines/runner.py --bind 172.17.0.1 --port 8791 --work /var/lib/codeskys-pipelines
 Restart=on-failure
 User=root
 Nice=5

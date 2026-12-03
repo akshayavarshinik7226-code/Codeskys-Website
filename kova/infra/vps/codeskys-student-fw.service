@@ -1,0 +1,10 @@
+[Unit]
+Description=Restrict containers outside the Codeskys platform networks (student apps, builds)
+After=docker.service codeskys-docker-guard.service
+PartOf=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=no
+ExecStart=/usr/local/sbin/codeskys-student-fw apply
+[Install]
+WantedBy=docker.service

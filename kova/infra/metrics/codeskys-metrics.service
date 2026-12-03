@@ -1,0 +1,20 @@
+[Unit]
+Description=Codeskys metrics collector (docker stats of student apps -> website, every 30 s)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+# CODESKYS_METRICS_URL=https://codeskys.com/api/internal/metrics, CODESKYS_METRICS_TOKEN = website KOVA_METRICS_INGEST_TOKEN
+EnvironmentFile=/etc/codeskys/metrics.env
+ExecStart=/usr/bin/python3 /opt/codeskys-infra/metrics/collector.py --every 30 --disk-every 20
+Restart=on-failure
+RestartSec=10
+Nice=10
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

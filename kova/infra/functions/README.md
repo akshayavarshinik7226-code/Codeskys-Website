@@ -32,8 +32,8 @@ out-of-memory reported, no containers left behind.
 ## Install (VPS — owner approval required)
 
 ```bash
-install -d -m 0750 /opt/codeskys-functions
-install -m 0644 runner.py /opt/codeskys-functions/runner.py
+install -d -m 0750 /opt/codeskys-infra/functions
+install -m 0644 runner.py /opt/codeskys-infra/functions/runner.py
 openssl rand -hex 32 > /etc/codeskys-functions.token && chmod 600 /etc/codeskys-functions.token
 install -m 0644 codeskys-functions.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now codeskys-functions

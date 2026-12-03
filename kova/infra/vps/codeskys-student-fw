@@ -1,0 +1,194 @@
+#!/bin/sh
+# codeskys-student-fw: restrict containers that are NOT on a platform network.
+#
+# Coolify 4.7.5 gives every service its own bridge (named after the service uuid),
+# created at start time, and builds run on docker0. Neither is covered by the
+# per-interface "cs-isolate" ufw rules. Instead of naming student bridges (they do
+# not exist yet), this names the PLATFORM networks: every other bridge, now or
+# created later, is restricted:
+#   * no new connections to the host itself (INPUT)
+#   * no routed traffic to private, link-local (cloud metadata 169.254.169.254),
+#     loopback, multicast or carrier-grade NAT ranges, or to the host's published
+#     ports other than 80/443 (codeskys.com and the app URLs keep working)
+#   * internet egress and same-network traffic (app <-> coolify-proxy) unchanged
+#   * exception: platform services published on the docker0 address (managed
+#     databases, S3) for the TCP ports listed in /etc/codeskys/student-fw.ports,
+#     one "tcp:<port>" per line; only connections Docker DNATs to that service
+# Allowlisted networks, and traffic from the internet (codeskys-docker-guard), are
+# returned untouched. Nothing here edits ufw or codeskys-docker-guard.
+#
+# Usage: codeskys-student-fw plan|scope|apply|status|remove   (run as root)
+set -eu
+
+FWD=CODESKYS-STUDENT-FWD
+IN=CODESKYS-STUDENT-IN
+# Platform networks, by name (ids change if a network is recreated). Extra names,
+# one per line, may be added in /etc/codeskys/student-fw.allow.
+ALLOW="coolify codeskys_app codeskys_control codeskys_edge codeskys_egress codeskys_platform
+codeskys-coolify-api codeskys-ingress codeskys-runtime-link source_default sll0iukachs9fqpd11wwwjvn"
+if [ -r /etc/codeskys/student-fw.allow ]; then
+  ALLOW="$ALLOW $(grep -v '^[[:space:]]*#' /etc/codeskys/student-fw.allow || true)"
+fi
+BLOCK="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 127.0.0.0/8 224.0.0.0/4 240.0.0.0/4"
+# Coolify's own containers on docker0 (seen 2026-11-13). They get no allowlist, only
+# the exceptions below; `scope` refuses any OTHER container on a restricted network.
+#   coolify-sentinel                   pushes metrics to its PUSH_ENDPOINT, nothing else
+#   buildx_buildkit_coolify-railpack0  builds: internet + public DNS only (no exception)
+KNOWN_RESTRICTED="coolify-sentinel buildx_buildkit_coolify-railpack0
+codeskys-pg codeskys-mysql codeskys-mariadb codeskys-redis codeskys-mongo codeskys-garage"
+PORTS=""
+if [ -r /etc/codeskys/student-fw.ports ]; then
+  PORTS=$(grep -v '^[[:space:]]*#' /etc/codeskys/student-fw.ports | tr -d ' \t' | grep . || true)
+  for p in $PORTS; do
+    echo "$p" | grep -Eq '^tcp:[0-9]{1,5}$' || { echo "bad entry in student-fw.ports: $p" >&2; exit 1; }
+  done
+fi
+
+WAN=$(ip -o -4 route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+PUBLIC_IP=$(ip -o -4 route get 1.1.1.1 | sed -n 's/.* src \([^ ]*\).*/\1/p')
+[ -n "$WAN" ] && [ -n "$PUBLIC_IP" ] || { echo "cannot find the public interface" >&2; exit 1; }
+
+bridge_of() {  # network name -> Linux bridge interface, or nothing
+  id=$(docker network inspect -f '{{.Id}}' "$1" 2>/dev/null) || return 0
+  name=$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$1")
+  case "$name" in ""|"<no value>") name="br-$(printf %s "$id" | cut -c1-12)";; esac
+  echo "$name"
+}
+
+allowed_bridges() {
+  # Refuse to run with an empty allowlist (e.g. Docker not answering): that would
+  # restrict the platform networks too.
+  bridge_of coolify | grep -q . || { echo "docker network 'coolify' not found: refusing" >&2; exit 1; }
+  for n in $ALLOW; do bridge_of "$n"; done | sort -u
+}
+
+is_ipv4() { echo "$1" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; }
+
+sentinel_exception() {
+  # "IN <match>" or "FWD <match>": coolify-sentinel's IP -> its configured push endpoint,
+  # one TCP port. The rule only RETURNs: ufw and Docker then decide exactly as before.
+  ip=$(docker inspect -f '{{with index .NetworkSettings.Networks "bridge"}}{{.IPAddress}}{{end}}' coolify-sentinel 2>/dev/null) || return 0
+  is_ipv4 "$ip" || return 0
+  ep=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' coolify-sentinel | sed -n 's/^PUSH_ENDPOINT=//p' | sed -n 1p)
+  scheme=${ep%%://*}; hp=${ep#*://}; hp=${hp%%/*}; h=${hp%:*}; p=${hp##*:}
+  if [ "$p" = "$hp" ]; then [ "$scheme" = https ] && p=443 || p=80; fi
+  gw=$(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' bridge)
+  [ "$h" = host.docker.internal ] && h=$gw
+  is_ipv4 "$h" && echo "$p" | grep -Eq '^[0-9]{1,5}$' || return 0
+  if [ "$h" = "$PUBLIC_IP" ] || [ "$h" = "$gw" ]; then where=IN; else where=FWD; fi
+  echo "$where -i docker0 -s $ip/32 -d $h/32 -p tcp --dport $p -m comment --comment cs-exc-sentinel -j RETURN"
+}
+
+scope() {  # every container on a restricted network must be a known Coolify one
+  b=$(allowed_bridges); bad=0
+  for c in $(docker ps -aq); do
+    name=$(docker inspect -f '{{.Name}}' "$c" | sed 's#^/##')
+    for n in $(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$c"); do
+      case "$n" in host|none) continue;; esac
+      i=$(bridge_of "$n"); echo "$b" | grep -qx "$i" && continue
+      case " $KNOWN_RESTRICTED " in
+        *" $name "*) echo "known:      $name on $n ($i)";;
+        *) echo "UNEXPECTED: $name on $n ($i)"; bad=1;;
+      esac
+    done
+  done
+  # These rules are IPv4 only: a restricted network with IPv6 would bypass them.
+  for n in $(docker network ls --format '{{.Name}}'); do
+    case "$n" in host|none) continue;; esac
+    i=$(bridge_of "$n"); echo "$b" | grep -qx "$i" && continue
+    [ "$(docker network inspect -f '{{.EnableIPv6}}' "$n")" = true ] && { echo "UNEXPECTED: IPv6 on restricted network $n ($i)"; bad=1; }
+  done
+  [ $bad = 0 ] && echo "scope ok" || { echo "scope FAILED"; return 1; }
+}
+
+rules() {  # the desired content of both chains, one iptables argument list per line
+  b=$(allowed_bridges)
+  exc=$(sentinel_exception)
+  gw=""
+  if [ -n "$PORTS" ]; then
+    gw=$(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' bridge)
+    is_ipv4 "$gw" || { echo "cannot find the docker0 gateway" >&2; exit 1; }
+  fi
+  tag=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$b" "$BLOCK" "$WAN" "$PUBLIC_IP" "$exc" "$gw" "$PORTS" | sha256sum | cut -c1-16)
+  echo "-A $FWD -m comment --comment cs-student-fw:$tag"
+  echo "-A $FWD -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN"
+  echo "-A $FWD -i $WAN -j RETURN"
+  for i in $b; do echo "-A $FWD -i $i -j RETURN"; done
+  echo "-A $FWD -m physdev --physdev-is-bridged -j RETURN"
+  echo "$exc" | sed -n "s/^FWD /-A $FWD /p"
+  for p in tcp:80 tcp:443 udp:443; do
+    echo "-A $FWD -p ${p%:*} -m conntrack --ctstate DNAT --ctorigdst $PUBLIC_IP --ctorigdstport ${p#*:} -j RETURN"
+  done
+  for p in $PORTS; do
+    echo "-A $FWD -p tcp -m conntrack --ctstate DNAT --ctorigdst $gw --ctorigdstport ${p#*:} -m comment --comment cs-svc -j RETURN"
+  done
+  for net in $BLOCK "$PUBLIC_IP/32"; do echo "-A $FWD -d $net -j DROP"; done
+  echo "-A $FWD -j RETURN"
+  echo "-A $IN -m comment --comment cs-student-fw:$tag"
+  echo "-A $IN -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN"
+  echo "-A $IN -i lo -j RETURN"
+  echo "-A $IN -i $WAN -j RETURN"
+  for i in $b; do echo "-A $IN -i $i -j RETURN"; done
+  echo "$exc" | sed -n "s/^IN /-A $IN /p"
+  echo "-A $IN -i br-+ -j DROP"
+  echo "-A $IN -i docker0 -j DROP"
+  echo "-A $IN -j RETURN"
+}
+
+current_tag() { iptables -S "$1" 2>/dev/null | sed -n 's/.*cs-student-fw:\([0-9a-f]*\).*/\1/p' | head -1; }
+
+jump() {  # $1 parent chain, $2 our chain: our chain must be the parent's first rule
+  first=$(iptables -S "$1" | sed -n 2p)
+  [ "$first" = "-A $1 -j $2" ] && return 0
+  while iptables -C "$1" -j "$2" 2>/dev/null; do iptables -D "$1" -j "$2"; done
+  iptables -I "$1" 1 -j "$2"
+}
+
+replace() {  # $1 chain, $2 its rules ("-A <chain> ..." lines)
+  # The new rules go in above the old ones, in order, and only then are the old
+  # ones deleted: at every moment the chain is the old set, or new rules followed
+  # by the old set. Student traffic never passes unfiltered.
+  iptables -N "$1" 2>/dev/null || true
+  n=$(echo "$2" | grep -c .)
+  pos=1
+  echo "$2" | while read -r r; do
+    # shellcheck disable=SC2086
+    iptables -I "$1" "$pos" ${r#"-A $1 "}
+    pos=$((pos + 1))
+  done
+  while [ "$(iptables -S "$1" | grep -c '^-A ')" -gt "$n" ]; do iptables -D "$1" $((n + 1)); done
+}
+
+apply() {
+  want=$(rules)
+  tag=$(echo "$want" | sed -n 's/.*cs-student-fw:\([0-9a-f]*\).*/\1/p' | head -1)
+  if [ "$(current_tag "$FWD")" != "$tag" ] || [ "$(current_tag "$IN")" != "$tag" ]; then
+    replace "$FWD" "$(echo "$want" | grep "^-A $FWD ")"
+    replace "$IN" "$(echo "$want" | grep "^-A $IN ")"
+    echo "applied cs-student-fw:$tag"
+  fi
+  # Chains are filled before they are attached. codeskys-docker-guard flushes
+  # DOCKER-USER whenever Docker starts: the unit and timer re-attach.
+  jump DOCKER-USER "$FWD"
+  jump INPUT "$IN"
+}
+
+remove() {
+  for pair in "DOCKER-USER $FWD" "INPUT $IN"; do
+    set -- $pair
+    while iptables -C "$1" -j "$2" 2>/dev/null; do iptables -D "$1" -j "$2"; done
+    if iptables -S "$2" >/dev/null 2>&1; then iptables -F "$2"; iptables -X "$2"; fi
+  done
+  echo "removed"
+}
+
+case "${1:-plan}" in
+  plan)   echo "# allowlisted bridges:"; allowed_bridges | sed 's/^/#   /'
+          echo "# restricted: every other br-* bridge and docker0"; rules ;;
+  scope)  scope ;;
+  apply)  apply ;;
+  status) iptables -S DOCKER-USER | sed -n 2p; iptables -S INPUT | sed -n 2p
+          iptables -S "$FWD" 2>/dev/null || echo "$FWD absent"; iptables -S "$IN" 2>/dev/null || echo "$IN absent" ;;
+  remove) remove ;;
+  *) echo "usage: $0 plan|scope|apply|status|remove" >&2; exit 2 ;;
+esac

@@ -5,9 +5,11 @@ Requires=docker.service
 
 [Service]
 Type=simple
-ExecStart=/bin/sh -c 'CODESKYS_RUNNER_TOKEN="$(cat /etc/codeskys-functions.token)" exec /usr/bin/python3 /opt/codeskys-functions/runner.py --bind 172.17.0.1 --port 8790'
+ExecStart=/bin/sh -c 'CODESKYS_RUNNER_TOKEN="$(cat /etc/codeskys-functions.token)" exec /usr/bin/python3 /opt/codeskys-infra/functions/runner.py --bind 172.17.0.1 --port 8790'
 Environment=CODESKYS_FN_MAX_PARALLEL=4
 Environment=CODESKYS_FN_CPUS=0.5
+# Optional overrides (CODESKYS_FN_MAX_PARALLEL, CODESKYS_FN_MAX_MEMORY_MB, CODESKYS_MIN_FREE_MB)
+EnvironmentFile=-/etc/codeskys/functions.env
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

@@ -45,6 +45,8 @@ MAX_LOG = 400_000
 MAX_ARTIFACTS = 50 * 1024 * 1024
 MAX_SOURCE = 200 * 1024 * 1024
 SLOTS = int(os.environ.get("CODESKYS_PIPELINE_SLOTS", "2"))
+MAX_MEMORY = int(os.environ.get("CODESKYS_PIPELINE_MAX_MEMORY_MB", "8192"))
+MIN_FREE_MB = int(os.environ.get("CODESKYS_MIN_FREE_MB", "0"))     # keep this much host RAM available (0 = off)
 KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,64})?(@sha256:[0-9a-f]{64})?$")
 _slots = threading.BoundedSemaphore(SLOTS)
@@ -53,6 +55,28 @@ _free = [SLOTS]
 
 class RunnerError(Exception):
     pass
+
+
+def job_memory(req: dict) -> int:
+    return max(128, min(MAX_MEMORY, int(req.get("memory_mb") or 1024)))
+
+
+def mem_available_mb() -> int | None:
+    """MemAvailable from /proc/meminfo in MB, None where it cannot be read (not Linux)."""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        return None
+    return None
+
+
+def low_memory(want_mb: int) -> bool:
+    """True when starting a job of ``want_mb`` would leave less than MIN_FREE_MB of host RAM available."""
+    free = mem_available_mb()
+    return bool(MIN_FREE_MB) and free is not None and free - want_mb < MIN_FREE_MB
 
 
 def _safe_extract(data: bytes, dest: Path):
@@ -109,7 +133,7 @@ def docker_args(req: dict, ws: Path) -> list:
     cache_key = str(req.get("cache_key") or "")
     if not KEY.match(cache_key):
         raise RunnerError("bad cache_key")
-    mem = max(128, min(8192, int(req.get("memory_mb") or 1024)))
+    mem = job_memory(req)
     cpus = max(0.1, min(4.0, float(req.get("cpus") or 1.0)))
     env = {"HOME": "/tmp", "CI": "true", "CODESKYS": "1", "npm_config_cache": "/cache/npm", "PIP_CACHE_DIR": "/cache/pip",
            "YARN_CACHE_FOLDER": "/cache/yarn", "XDG_CACHE_HOME": "/cache/xdg"}
@@ -225,6 +249,9 @@ def make_handler(token: str, work: Path):
                 if self.path == "/run":
                     if not _slots.acquire(timeout=1):
                         return self._send(429, {"error": "no free slot"})
+                    if low_memory(job_memory(req)):
+                        _slots.release()
+                        return self._send(429, {"error": "the server is low on memory"})
                     _free[0] -= 1
                     try:
                         return self._send(200, run(req, work))

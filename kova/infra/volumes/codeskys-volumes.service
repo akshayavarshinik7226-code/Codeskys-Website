@@ -1,0 +1,15 @@
+[Unit]
+Description=Codeskys volume agent: report persistent volume sizes, remove volumes the website deleted
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# CODESKYS_URL=https://codeskys.com, CODESKYS_AGENT_TOKEN = website KOVA_METRICS_INGEST_TOKEN
+EnvironmentFile=/etc/codeskys/metrics.env
+ExecStart=/usr/bin/python3 /opt/codeskys-infra/volumes/agent.py sync
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes

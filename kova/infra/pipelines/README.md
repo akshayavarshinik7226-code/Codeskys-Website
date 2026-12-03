@@ -5,7 +5,7 @@ pipelines as unavailable. **Owner approval needed before installing on the VPS.*
 
 1. Pull the images you allow (the runner never pulls): `docker pull node:20-alpine python:3.12-slim ...`
    and list them in the website's `KOVA_PIPELINE_IMAGES` (comma-separated).
-2. `sudo mkdir -p /opt/codeskys-pipelines /var/lib/codeskys-pipelines && sudo cp runner.py /opt/codeskys-pipelines/`
+2. `sudo mkdir -p /opt/codeskys-infra/pipelines /var/lib/codeskys-pipelines && sudo cp runner.py /opt/codeskys-infra/pipelines/`
 3. Token: `python3 -c "import secrets;print(secrets.token_urlsafe(32))"` → `/etc/codeskys/pipelines.env` as
    `CODESKYS_PIPELINE_TOKEN=...` (and optionally `CODESKYS_PIPELINE_SLOTS=2`).
 4. `sudo cp codeskys-pipelines.service /etc/systemd/system/ && sudo systemctl enable --now codeskys-pipelines`

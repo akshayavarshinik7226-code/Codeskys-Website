@@ -1,0 +1,152 @@
+# Codeskys platform services on the production VPS (one compose project, one Docker network).
+#
+#   docker compose -f docker-compose.services.yml --env-file /etc/codeskys/services.env --profile <p> up -d
+#
+# Profiles: postgres (PostgreSQL 16 + pgvector), mysql (MySQL 8.4), mariadb (MariaDB 11.4), redis, mongo, storage
+# (Garage S3). Nothing starts unless named. Same images and hardening as ../dbservice and ../storage; this file
+# differs only in what the VPS needs:
+#
+# * One shared network for all of them (the VPS has a limited number of Docker address pools). It is NOT on the
+#   student firewall's allowlist, so these containers cannot open connections to the host or private ranges.
+# * Ports are published on the Docker bridge address 172.17.0.1 only (never 0.0.0.0). The website reaches them
+#   there; student apps reach only the tenant ports (not Garage's admin port 3903) through the DNAT exceptions in
+#   codeskys-student-fw (/etc/codeskys/student-fw.ports).
+# * Memory caps sized for an 8 GB server that keeps at least 2 GB available.
+name: codeskys-services
+
+networks:
+  services:
+    name: codeskys-services
+
+volumes:
+  pg-data:
+  mysql-data:
+  mariadb-data:
+  redis-data:
+  mongo-data:
+  garage-meta:
+  garage-data:
+
+x-hardening: &hardening
+  restart: unless-stopped
+  networks: [services]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+services:
+  postgres:
+    <<: *hardening
+    profiles: ["postgres"]
+    image: pgvector/pgvector:pg16
+    container_name: codeskys-pg
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?set PG_ADMIN_PASSWORD}
+    command: ["postgres", "-c", "max_connections=${PG_MAX_CONNECTIONS:-150}", "-c", "shared_buffers=${PG_SHARED_BUFFERS:-96MB}",
+              "-c", "password_encryption=scram-sha-256", "-c", "log_connections=on"]
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    ports: ["${BRIDGE_IP:-172.17.0.1}:55432:5432"]
+    mem_limit: ${PG_MEMORY:-512m}
+    cpus: ${PG_CPUS:-1.0}
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -q"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  mysql:
+    <<: *hardening
+    profiles: ["mysql"]
+    image: mysql:8.4
+    container_name: codeskys-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ADMIN_PASSWORD:?set MYSQL_ADMIN_PASSWORD}
+    command: ["--max-connections=${MYSQL_MAX_CONNECTIONS:-150}", "--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-128M}",
+              "--performance-schema=OFF", "--local-infile=0", "--secure-file-priv=/nonexistent"]
+    volumes: ["mysql-data:/var/lib/mysql"]
+    ports: ["${BRIDGE_IP:-172.17.0.1}:53306:3306"]
+    mem_limit: ${MYSQL_MEMORY:-512m}
+    cpus: ${MYSQL_CPUS:-1.0}
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  mariadb:
+    <<: *hardening
+    profiles: ["mariadb"]
+    image: mariadb:11.4
+    container_name: codeskys-mariadb
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ADMIN_PASSWORD:?set MARIADB_ADMIN_PASSWORD}
+    command: ["--max-connections=${MARIADB_MAX_CONNECTIONS:-150}", "--innodb-buffer-pool-size=${MARIADB_BUFFER_POOL:-96M}",
+              "--performance-schema=OFF", "--local-infile=0", "--secure-file-priv=/nonexistent"]
+    volumes: ["mariadb-data:/var/lib/mysql"]
+    ports: ["${BRIDGE_IP:-172.17.0.1}:53307:3306"]
+    mem_limit: ${MARIADB_MEMORY:-384m}
+    cpus: ${MARIADB_CPUS:-1.0}
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  redis:
+    <<: *hardening
+    profiles: ["redis"]
+    image: redis:7.4-alpine
+    container_name: codeskys-redis
+    # ACL users live in /data/users.acl (ACL SAVE after every change), so they survive restarts.
+    entrypoint: ["sh", "-c", "touch /data/users.acl && exec redis-server --requirepass \"$$REDIS_ADMIN_PASSWORD\" --aclfile /data/users.acl --appendonly yes --maxmemory ${REDIS_MAXMEMORY:-192mb} --maxmemory-policy noeviction --maxclients ${REDIS_MAX_CLIENTS:-1000} --protected-mode yes"]
+    environment:
+      REDIS_ADMIN_PASSWORD: ${REDIS_ADMIN_PASSWORD:?set REDIS_ADMIN_PASSWORD}
+    volumes: ["redis-data:/data"]
+    ports: ["${BRIDGE_IP:-172.17.0.1}:56379:6379"]
+    mem_limit: ${REDIS_MEMORY:-256m}
+    cpus: ${REDIS_CPUS:-0.5}
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_ADMIN_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  mongo:
+    <<: *hardening
+    profiles: ["mongo"]
+    image: mongo:7.0
+    container_name: codeskys-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ADMIN_PASSWORD:?set MONGO_ADMIN_PASSWORD}
+    command: ["--auth", "--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-0.25}", "--maxConns", "${MONGO_MAX_CONNECTIONS:-300}"]
+    volumes: ["mongo-data:/data/db"]
+    ports: ["${BRIDGE_IP:-172.17.0.1}:57017:27017"]
+    mem_limit: ${MONGO_MEMORY:-512m}
+    cpus: ${MONGO_CPUS:-1.0}
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u root -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand({ping:1}).ok' | grep -q 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+
+  garage:
+    <<: *hardening
+    profiles: ["storage"]
+    image: dxflrs/garage:v1.0.1
+    container_name: codeskys-garage
+    volumes:
+      - /etc/codeskys/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    ports:
+      - "${BRIDGE_IP:-172.17.0.1}:3900:3900"
+      - "${BRIDGE_IP:-172.17.0.1}:3903:3903"
+    mem_limit: ${GARAGE_MEMORY:-256m}
+    cpus: ${GARAGE_CPUS:-0.5}
+    pids_limit: 256
+    cap_drop: ["ALL"]
