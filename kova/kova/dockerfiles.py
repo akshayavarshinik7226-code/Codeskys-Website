@@ -114,6 +114,11 @@ PYEOF"""
 # bring its own (many Flask repositories list Flask but not Gunicorn).
 PYTHON_SERVERS = {"gunicorn": "gunicorn==23.0.0", "uvicorn": "uvicorn[standard]==0.32.1",
                   "streamlit": "streamlit==1.40.1"}
+# Gradio 5.x imports requests at start, which used to come in with huggingface_hub<1.0; hub 1.x+ moved to
+# httpx, so a pinned Gradio fails with "No module named 'requests'" (re-run 2 Dec 2026, reproduced 4 Dec).
+# Installed-package metadata, not "import gradio": that import is what fails.
+GRADIO_REQUESTS = ("python -c \"import importlib.metadata as m; m.version('gradio')\" 2>/dev/null || exit 0; "
+                   "python -c 'import requests' 2>/dev/null || pip install requests==2.32.3")
 
 # SPA-friendly static server: unknown paths fall back to index.html, no server tokens.
 # Written inside single quotes so the shell leaves nginx's $uri alone.
@@ -284,6 +289,8 @@ def generate(project, python: str | None = None, host: str = "", java: str | Non
         server = s["start"].split(maxsplit=1)[0] if s["start"] else ""
         if server in PYTHON_SERVERS:
             lines += [_run(f"python -c 'import {server}' 2>/dev/null || pip install {PYTHON_SERVERS[server]}")]
+        if s["framework"] == "gradio":
+            lines += [_run(GRADIO_REQUESTS)]
         lines += ["USER 10001"]
         lines += [_run(s["build"])] if s["build"] else []
     else:

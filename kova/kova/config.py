@@ -192,6 +192,8 @@ def build_config() -> dict:
         "DBSERVICE_PGVECTOR": os.environ.get("KOVA_DBSERVICE_PGVECTOR", "0") == "1",
         "DBSERVICE_MYSQL_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_MYSQL_ADMIN_URL", "").strip(),
         "DBSERVICE_MYSQL_HOST": os.environ.get("KOVA_DBSERVICE_MYSQL_HOST", "").strip(),
+        "DBSERVICE_MARIADB_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_MARIADB_ADMIN_URL", "").strip(),
+        "DBSERVICE_MARIADB_HOST": os.environ.get("KOVA_DBSERVICE_MARIADB_HOST", "").strip(),
         "DBSERVICE_REDIS_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_REDIS_ADMIN_URL", "").strip(),
         "DBSERVICE_REDIS_HOST": os.environ.get("KOVA_DBSERVICE_REDIS_HOST", "").strip(),
         "DBSERVICE_MONGO_ADMIN_URL": os.environ.get("KOVA_DBSERVICE_MONGO_ADMIN_URL", "").strip(),

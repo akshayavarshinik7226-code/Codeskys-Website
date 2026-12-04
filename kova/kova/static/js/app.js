@@ -2658,7 +2658,7 @@
   // Managed databases (kova.dbservice): real databases on the platform's shared servers.
   async function databasesCard(p) {
     const card = el("div", "card setting");
-    const head = el("div", "card-head", "<div><h3>Databases</h3><p>A managed PostgreSQL, PostgreSQL + pgvector, MySQL, Redis or MongoDB database for this project. Its connection URL is added to your environment variables.</p></div><div class='actions'></div>");
+    const head = el("div", "card-head", "<div><h3>Databases</h3><p>A managed PostgreSQL, PostgreSQL + pgvector, MySQL, MariaDB, Redis or MongoDB database for this project. Its connection URL is added to your environment variables.</p></div><div class='actions'></div>");
     card.append(head);
     const list = el("div");
     card.append(list);

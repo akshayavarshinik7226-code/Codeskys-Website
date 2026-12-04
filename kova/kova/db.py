@@ -873,6 +873,32 @@ MIGRATIONS = [
     ALTER TABLE app_metrics ADD COLUMN health TEXT;
     ALTER TABLE app_metrics ADD COLUMN disk_bytes INTEGER;
     """,
+    # 29: MariaDB as its own managed engine next to MySQL 8.4 (kova.dbservice). Rebuilds managed_databases only
+    # to widen the engine CHECK; every row and id is copied unchanged.
+    """
+    CREATE TABLE managed_databases_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine TEXT NOT NULL CHECK (engine IN ('postgresql','pgvector','mysql','mariadb','redis','mongodb')),
+        db_name TEXT NOT NULL UNIQUE,
+        username TEXT NOT NULL UNIQUE,
+        password_cipher TEXT NOT NULL,
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','read_only','suspended','deleted')),
+        quota_mb INTEGER NOT NULL,
+        size_bytes INTEGER,
+        size_checked_at TEXT,
+        env_key TEXT NOT NULL DEFAULT 'DATABASE_URL',
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    INSERT INTO managed_databases_new SELECT * FROM managed_databases;
+    DROP TABLE managed_databases;
+    ALTER TABLE managed_databases_new RENAME TO managed_databases;
+    CREATE INDEX idx_managed_databases_project ON managed_databases(project_id, status);
+    """,
 ]
 
 

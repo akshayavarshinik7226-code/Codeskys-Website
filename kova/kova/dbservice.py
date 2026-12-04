@@ -38,11 +38,12 @@ bp = Blueprint("dbservice", __name__, url_prefix="/api")
 ENGINES = {
     "postgresql": {"label": "PostgreSQL 16", "family": "postgres", "scheme": "postgresql", "port": 5432},
     "pgvector": {"label": "PostgreSQL 16 + pgvector", "family": "postgres", "scheme": "postgresql", "port": 5432},
-    "mysql": {"label": "MySQL / MariaDB", "family": "mysql", "scheme": "mysql", "port": 3306},
+    "mysql": {"label": "MySQL 8.4", "family": "mysql", "scheme": "mysql", "port": 3306},
+    "mariadb": {"label": "MariaDB 11.4", "family": "mariadb", "scheme": "mysql", "port": 3306},
     "redis": {"label": "Redis 7", "family": "redis", "scheme": "redis", "port": 6379},
     "mongodb": {"label": "MongoDB 7", "family": "mongo", "scheme": "mongodb", "port": 27017},
 }
-FAMILIES = ("postgres", "mysql", "redis", "mongo")
+FAMILIES = ("postgres", "mysql", "mariadb", "redis", "mongo")
 DEFAULT_ENV = {"redis": "REDIS_URL", "mongodb": "MONGODB_URI"}
 # How many managed databases one project may have, by the owner's plan (prices are unchanged).
 PLAN_DATABASES = {"hobby": 1, "pro": 5, "team": 20, "premium": 20}
@@ -61,6 +62,8 @@ def settings(cfg) -> dict:
         "postgres_host": cfg.get("DBSERVICE_POSTGRES_HOST", ""),
         "mysql_admin_url": cfg.get("DBSERVICE_MYSQL_ADMIN_URL", ""),
         "mysql_host": cfg.get("DBSERVICE_MYSQL_HOST", ""),
+        "mariadb_admin_url": cfg.get("DBSERVICE_MARIADB_ADMIN_URL", ""),
+        "mariadb_host": cfg.get("DBSERVICE_MARIADB_HOST", ""),
         "redis_admin_url": cfg.get("DBSERVICE_REDIS_ADMIN_URL", ""),
         "redis_host": cfg.get("DBSERVICE_REDIS_HOST", ""),
         "mongo_admin_url": cfg.get("DBSERVICE_MONGO_ADMIN_URL", ""),
@@ -394,7 +397,7 @@ class MongoAdmin:
             return bool(c.admin.command("ping").get("ok"))
 
 
-ADAPTERS = {"postgres": PostgresAdmin, "mysql": MysqlAdmin, "redis": RedisAdmin, "mongo": MongoAdmin}
+ADAPTERS = {"postgres": PostgresAdmin, "mysql": MysqlAdmin, "mariadb": MysqlAdmin, "redis": RedisAdmin, "mongo": MongoAdmin}
 
 
 def adapter(engine: str, cfg):
@@ -460,7 +463,7 @@ def _detach_env(db, cfg, project_id, key, url):
 def create(db, cfg, project, user, engine: str, env_key: str = "") -> tuple:
     """Provision a database for ``project``. Returns ``(row, connection_url)``; the URL is shown once."""
     if engine not in ENGINES:
-        raise DbServiceError("Choose PostgreSQL, PostgreSQL + pgvector, MySQL / MariaDB, Redis or MongoDB.")
+        raise DbServiceError("Choose PostgreSQL, PostgreSQL + pgvector, MySQL, MariaDB, Redis or MongoDB.")
     env_key = env_key or DEFAULT_ENV.get(engine, "DATABASE_URL")
     state = availability(cfg)[engine]
     if not state["available"]:

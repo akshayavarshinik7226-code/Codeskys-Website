@@ -144,8 +144,7 @@ def fixtures(m: str) -> dict:
             "main.py": "from fastapi import FastAPI\nfrom fastapi.responses import HTMLResponse\napp = FastAPI()\n\n"
                        f"@app.get('/', response_class=HTMLResponse)\ndef index():\n    return '<h1>{m}</h1>'\n"},
         "streamlit": {
-            # Streamlit renders in the browser; its HTML shell is served with HTTP 200. The marker is the page
-            # title set through the server's static index (checked via /healthz-like readiness + title).
+            # Streamlit renders in the browser over a websocket: checked in Chrome (BROWSER_RENDERED).
             "requirements.txt": "streamlit==1.41.1\n",
             "app.py": f"import streamlit as st\nst.set_page_config(page_title='{m}')\nst.title('{m}')\n"},
         "gradio": {
@@ -174,8 +173,28 @@ def fixtures(m: str) -> dict:
     }
 
 
+# Frameworks whose UI is drawn in the browser: the HTML shell never contains the app's text, so the marker is
+# checked in a real Chrome after the framework's own health endpoint answers (this also exercises its websocket).
+BROWSER_RENDERED = {"streamlit": "/_stcore/health"}
+
+
 def sh(*args, timeout=1800):
-    return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def rendered_marker(url: str, marker: str) -> bool:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        try:
+            page = browser.new_page()
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page.get_by_text(marker).first.wait_for(timeout=45000)
+            return True
+        except Exception:  # noqa: BLE001 - not rendered
+            return False
+        finally:
+            browser.close()
 
 
 def run_one(fw: str, work: Path) -> tuple[bool, str]:
@@ -235,6 +254,12 @@ def run_one(fw: str, work: Path) -> tuple[bool, str]:
                             return False, f"page served but assets failed: {bad[:3]}"
                         return True, (f"build {built:.0f}s, HTTP 200 with marker, {len(assets)} js/css assets OK, "
                                       f"runs as uid {user or '?'}, port {port}")
+                    if resp.status == 200 and fw in BROWSER_RENDERED:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{host_port}{BROWSER_RENDERED[fw]}", timeout=5) as hr:
+                            healthy = hr.status == 200
+                        if healthy and rendered_marker(f"http://127.0.0.1:{host_port}/", marker):
+                            return True, (f"build {built:.0f}s, {BROWSER_RENDERED[fw]} OK, marker rendered in Chrome "
+                                          f"(websocket UI), runs as uid {user or '?'}, port {port}")
                     last = f"HTTP {resp.status}, marker {'present' if marker in body else 'missing'}"
             except Exception as exc:  # noqa: BLE001 - still starting
                 last = exc.__class__.__name__

@@ -89,6 +89,22 @@ class DbServiceApi(PlatformCase):
         cipher = conn.execute("SELECT value_cipher FROM env_vars WHERE key = 'DATABASE_URL'").fetchone()[0]
         self.assertNotIn("cs_u", cipher)                                  # stored encrypted
 
+    def test_mariadb_is_its_own_engine_on_its_own_server(self):
+        dbservice.ADAPTERS["mariadb"] = lambda url: self.server
+        self.as_student()
+        self.create(deploy=False)
+        eng = self.client.get("/api/databases/engines").get_json()["engines"]
+        self.assertEqual(eng["mariadb"]["label"], "MariaDB 11.4")
+        self.assertFalse(eng["mariadb"]["available"])                     # MySQL being set up does not count
+        self.app.config.update(DBSERVICE_MARIADB_ADMIN_URL="mysql://root:secret@172.17.0.1:53307",
+                               DBSERVICE_MARIADB_HOST="172.17.0.1:53307")
+        r = self.call("post", "/api/projects/web-app/databases", {"engine": "mariadb"})
+        self.assertEqual(r.status_code, 201, r.get_json())
+        url = r.get_json()["connection_url"]
+        self.assertTrue(url.startswith("mysql://cs_u"))
+        self.assertIn("@172.17.0.1:53307/cs_p", url)
+        self.assertEqual(self.app_conn().execute("SELECT engine FROM managed_databases").fetchone()[0], "mariadb")
+
     def test_pgvector_needs_the_server_switch(self):
         self.as_student()
         self.create(deploy=False)
