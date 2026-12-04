@@ -114,6 +114,8 @@ def run(req: dict) -> dict:
     if os.environ.get("CODESKYS_FN_RUNTIME"):          # e.g. runsc (gVisor) once installed on the host
         args += ["--runtime", os.environ["CODESKYS_FN_RUNTIME"]]
     args += [rt["image"], *rt["cmd"], rt["boot"]]
+    if not ensure_image(rt["image"]):
+        return {"status": "error", "error": "the runtime image is not available on this server"}
     started = time.monotonic()
     proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
@@ -142,11 +144,27 @@ def run(req: dict) -> dict:
     return {"status": "error", "error": str(res.get("error"))[-8000:], "logs": logs, "duration_ms": duration}
 
 
+_pull_lock = threading.Lock()
+
+
+def ensure_image(image: str) -> bool:
+    """Pull a runtime image again if it is gone. The host's nightly image cleanup (Coolify "force Docker
+    cleanup") removes images no container uses, which is every idle runtime. Runs before the invocation's
+    clock starts, so a pull never eats the function's time budget; only images from RUNTIMES reach here."""
+    with _pull_lock:
+        if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
+            return True
+        try:
+            return subprocess.run(["docker", "pull", "-q", image], capture_output=True, timeout=600).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+
+
 def prepare_images():
     """Invocations run with --pull never (a pull must not eat a function's time budget), so pull once here."""
     for rt in RUNTIMES.values():
-        if subprocess.run(["docker", "image", "inspect", rt["image"]], capture_output=True).returncode != 0:
-            subprocess.run(["docker", "pull", "-q", rt["image"]], check=True, timeout=600)
+        if not ensure_image(rt["image"]):
+            raise SystemExit(f"could not pull {rt['image']}")
 
 
 class Handler(BaseHTTPRequestHandler):

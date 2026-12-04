@@ -48,6 +48,9 @@ SLOTS = int(os.environ.get("CODESKYS_PIPELINE_SLOTS", "2"))
 MAX_MEMORY = int(os.environ.get("CODESKYS_PIPELINE_MAX_MEMORY_MB", "8192"))
 MIN_FREE_MB = int(os.environ.get("CODESKYS_MIN_FREE_MB", "0"))     # keep this much host RAM available (0 = off)
 KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# Images the operator allows the runner to pull again when they are missing (same list as the website's
+# KOVA_PIPELINE_IMAGES). The host's nightly image cleanup removes idle images; anything not listed stays refused.
+PULLABLE = {i.strip() for i in os.environ.get("CODESKYS_PIPELINE_IMAGES", "").split(",") if i.strip()}
 IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}(:[A-Za-z0-9._-]{1,64})?(@sha256:[0-9a-f]{64})?$")
 _slots = threading.BoundedSemaphore(SLOTS)
 _free = [SLOTS]
@@ -167,6 +170,7 @@ def run(req: dict, work: Path) -> dict:
             for f in files:
                 os.chmod(os.path.join(root, f), 0o666)
     args = docker_args(req, ws)
+    ensure_image(str(req["image"]))
     _prepare_cache(str(req["cache_key"]), str(req["image"]))
     timeout = max(5, min(7200, int(req.get("timeout") or 600)))
     started = time.monotonic()
@@ -194,6 +198,24 @@ def run(req: dict, work: Path) -> dict:
 
 _cancelled = {}
 _ready_caches = set()
+
+
+_pull_lock = threading.Lock()
+
+
+def ensure_image(image: str):
+    """Jobs run with --pull never; pull an allowed image again if the host's cleanup removed it."""
+    with _pull_lock:
+        if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
+            return
+        if image not in PULLABLE:
+            raise RunnerError(f"image {image} is not available on this server")
+        try:
+            ok = subprocess.run(["docker", "pull", "-q", image], capture_output=True, timeout=900).returncode == 0
+        except subprocess.TimeoutExpired:
+            ok = False
+        if not ok:
+            raise RunnerError(f"image {image} could not be pulled")
 
 
 def _prepare_cache(key: str, image: str):
