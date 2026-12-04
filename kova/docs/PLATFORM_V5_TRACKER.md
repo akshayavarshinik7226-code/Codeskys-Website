@@ -22,7 +22,7 @@ staging, not released) · **HOST READY** (VPS service running, website code not 
 
 | # | Batch | Sections | Status |
 |---|---|---|---|
-| 1 | Finish MariaDB + Gradio/Streamlit; full test suite; staging image of the branch on the VPS; migrations on a copy of prod DB; browser check of staging; cutover kit `/root/pre-v5a` | 7, 13, 14, 15, 23 (activation), 31 | in progress |
+| 1 | Finish MariaDB + Gradio/Streamlit; full test suite; staging image of the branch on the VPS; migrations on a copy of prod DB; browser check of staging; cutover kit `/root/pre-v5a` | 7, 13, 14, 15, 23 (activation), 31 | **done 4 Dec 06:11** (runner image bug found + fixed) |
 | 2 | Production cutover A (owner approval): release branch → live databases, storage, functions, pipelines, compute, observability | 12–15, 8, 23 | waiting for batch 1 |
 | 3 | Deployment correctness: success only after health check + public URL check; cancel/retry/rollback/compare; stage timeline with queue/build/deploy durations; log search + download | 6 | NOT BUILT (parts LIVE) |
 | 4 | Dashboard redesign: shell, navigation, tables (search/filter/paging), skeletons, empty states, toasts, mobile nav; project overview page | 2, 4 | NOT BUILT |
@@ -46,3 +46,15 @@ staging, not released) · **HOST READY** (VPS service running, website code not 
 | Date (UTC) | Commit | What |
 |---|---|---|
 | 4 Dec 05:33 | — | State recovered (above); tracker created |
+| 4 Dec 05:50 | `4e13899` | MariaDB engine (migration 29), Gradio `requests` fix, Streamlit verified in Chrome. Real builds: Streamlit PASS, Gradio PASS. Suite 921 passed / 43 skipped. Local browser e2e 20/20 |
+| 4 Dec 05:53 | — | `/root/pre-v5a/prepare.sh`: verified backup `backup-20261204T055245Z` (schema 27; 31 users, 17 projects, 20 deployments, 0 payments, 16 domains); candidate `sha256:51c09f99…` from 4e13899; staging `codeskys-stg-v5a` on a DB copy → schema 29, integrity ok, 0 FK problems, 66 tables unchanged |
+| 4 Dec 05:56 | — | Staging browser check (Chrome, admin, prod data copy): 17 screens, 0 JS/API errors, 0 banner phrases |
+| 4 Dec 06:00–06:10 | — | Staging with real host services (on `codeskys_edge`, as the website): 6/6 engines created → tenant client write/read OK (pgvector distance query OK) → cross-database access refused on all (Redis outside its prefix NOPERM, Mongo lists only its own) → deleted; leftovers checked 0 on every server. Bucket + signed PUT/GET URLs OK. **Function invoke FAILED: runtime images missing** |
+| 4 Dec 06:05 | `6a56144` | Root cause: Coolify server setting *force Docker cleanup* 00:00 UTC removes idle images → `python:3.12-alpine`, `node:20-alpine`, pipeline images gone → every function and pipeline run fails in production too. Fix: runners re-pull (functions: fixed runtimes; pipelines: `CODESKYS_PIPELINE_IMAGES` allow-list only). 5 new tests; runner suites 40 passed |
+| 4 Dec 06:11 | — | Kit ready, NOT run: `runners.sh` (+`runners-rollback.sh`), `apply.sh` (+`rollback.sh`); rollback rehearsal PASS (pre-V5a image on schema-29 copy: login + 5 API calls 200). **Awaiting owner approval** |
+
+## Waiting for owner approval (batch 2)
+
+1. **Runner fix** — `/root/pre-v5a/runners.sh`: 2 files + 1 env line + restart of the two runner units. No user-facing downtime (function/pipeline runs are already failing).
+2. **Website cutover** — `/root/pre-v5a/apply.sh`: final DB backup, MariaDB env keys, website + gateway recreated on `sha256:51c09f99…` (~10 s of website restart, as in V4: 24 s window). Student app containers not touched. Rollback: `rollback.sh` (rehearsed).
+3. After both: live browser QA with temporary admin + student (deploy, database, bucket, function invoke from a deployed app), then merge to `main`.
