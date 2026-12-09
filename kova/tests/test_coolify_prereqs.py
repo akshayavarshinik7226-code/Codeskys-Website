@@ -89,18 +89,24 @@ class TlsAskTests(CoolifyCase):
         self.assertEqual(self.ask(f"web-app.{BASE}", **{"X-Forwarded-For": "203.0.113.9"}), 404)
         self.assertEqual(self.ask(f"web-app.{BASE}", Forwarded="for=203.0.113.9"), 404)
 
-    def test_expired_app_gets_no_certificate(self):
+    def test_expired_app_keeps_a_certificate_for_the_expired_page(self):
+        # Without a certificate the visitor gets a TLS error instead of the gate's "Deployment expired" page.
         d = self._live()
         with mock.patch("kova.engine.requests.request", side_effect=FakeCoolify()):
             engine.expire_deployment(self.app_conn(), self.app.config, {"deployment_id": d["id"]}, NOBEAT)
-        self.assertEqual(self.ask(f"web-app.{BASE}"), 404)
+        self.assertEqual(self.ask(f"web-app.{BASE}"), 200)
+        r = self.client.get("/internal/app-gate", headers={"X-Forwarded-Host": f"web-app.{BASE}"})
+        self.assertEqual(r.status_code, 410)
+        self.assertEqual(self.ask(f"other.{BASE}"), 404)
 
-    def test_ready_but_past_ttl_gets_no_certificate(self):
+    def test_ready_but_past_ttl_keeps_a_certificate_for_the_expired_page(self):
         d = self._live()
         conn = self.app_conn()
         conn.execute("UPDATE deployments SET expires_at = '2000-01-01T00:00:00+00:00' WHERE id = ?", (d["id"],))
         conn.commit()
-        self.assertEqual(self.ask(f"web-app.{BASE}"), 404)
+        self.assertEqual(self.ask(f"web-app.{BASE}"), 200)
+        r = self.client.get("/internal/app-gate", headers={"X-Forwarded-Host": f"web-app.{BASE}"})
+        self.assertEqual(r.status_code, 410)
 
     def test_failed_build_and_simulator_get_no_certificate(self):
         self.configure_coolify()

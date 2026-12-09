@@ -284,6 +284,12 @@ class RenameTests(PlatformCase):
             self.assertEqual(r.status_code, code, bad)
         self.assertEqual(self.client.get("/api/projects/web-app").status_code, 200)   # nothing changed
 
+    def test_project_named_after_a_platform_host_gets_another_link(self):
+        # storage.apps.<domain> is the public S3 endpoint for signed URLs; no project may take that name.
+        r = self.create(name="Storage", deploy=False)
+        self.assertEqual(r.status_code, 201, r.get_json())
+        self.assertEqual(r.get_json()["project"]["slug"], "storage-2")
+
     def test_link_check_says_free_taken_or_same(self):
         self.create(deploy=False)
         self.upgrade_student()

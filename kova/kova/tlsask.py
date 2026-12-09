@@ -64,7 +64,10 @@ def tls_ask():
     if request.headers.get("X-Forwarded-For") or request.headers.get("Forwarded"):
         return "", 404                      # came through the public proxy: not Caddy's ask
     conn = get_db()
-    return ("", 200) if approved(conn, request.args.get("domain", ""), _base_domain(conn)) else ("", 404)
+    # An expired app keeps its certificate so visitors see the "Deployment expired" page (from the gate)
+    # instead of a browser TLS error; Caddy asks again for stored certificates after every restart.
+    state, _ = _gate_state(conn, request.args.get("domain", ""), _base_domain(conn))
+    return ("", 200) if state in ("live", "expired") else ("", 404)
 
 
 def _gate_state(conn, domain: str, base: str):

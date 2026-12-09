@@ -64,7 +64,7 @@ PLAN_LIMITS = {
 # Link names that would collide with real services once links become <name>.<domain>.
 RESERVED_SLUGS = {"www", "api", "admin", "app", "apps", "mail", "ftp", "dashboard", "login", "static",
                   "live", "sites", "docs", "status", "blog", "help", "support", "billing", "coolify",
-                  "authz", "smtp", "imap", "cdn", "ns1", "ns2", "assets", "codeskys", "kova"}
+                  "authz", "smtp", "imap", "cdn", "ns1", "ns2", "assets", "codeskys", "kova", "storage", "s3"}
 CUSTOM_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$")
 
 
@@ -101,7 +101,7 @@ def slugify(text: str) -> str:
 def _unique_slug(db, base):
     slug, n = base, 2
     system = _system_domain(db)
-    while db.execute("SELECT 1 FROM projects WHERE slug = ?", (slug,)).fetchone() or \
+    while slug in RESERVED_SLUGS or db.execute("SELECT 1 FROM projects WHERE slug = ?", (slug,)).fetchone() or \
             db.execute("SELECT 1 FROM domains WHERE hostname = ?", (f"{slug}.{system}",)).fetchone():
         slug = f"{base}-{n}"
         n += 1
