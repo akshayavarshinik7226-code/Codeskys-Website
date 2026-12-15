@@ -899,6 +899,37 @@ MIGRATIONS = [
     ALTER TABLE managed_databases_new RENAME TO managed_databases;
     CREATE INDEX idx_managed_databases_project ON managed_databases(project_id, status);
     """,
+    # 30: project reviews (kova.projectdata): each run of the evidence-based assessment of a project's source,
+    # configuration, security settings and deployment state, kept as history for comparison.
+    """
+    CREATE TABLE project_reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        deployment_id INTEGER REFERENCES deployments(id) ON DELETE SET NULL,
+        status TEXT NOT NULL CHECK (status IN ('completed','failed')),
+        scope TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        findings TEXT NOT NULL,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        duration_ms INTEGER
+    );
+    CREATE INDEX idx_project_reviews_project ON project_reviews(project_id, id);
+    """,
+    # 31: edge request log (kova.infra): one row per request Codeskys serves for a project (masked client address,
+    # no bodies, no cookies), matched against fixed detection rules. Kept 14 days / 20,000 rows per project.
+    """
+    CREATE TABLE edge_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        ts TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, query TEXT NOT NULL DEFAULT '',
+        status INTEGER NOT NULL, ms REAL, bytes INTEGER NOT NULL DEFAULT 0, client TEXT NOT NULL, scope TEXT NOT NULL,
+        ua TEXT NOT NULL DEFAULT '', ua_class TEXT NOT NULL DEFAULT '', referer TEXT NOT NULL DEFAULT '',
+        encoding TEXT NOT NULL DEFAULT '', cache TEXT NOT NULL DEFAULT '', content_type TEXT NOT NULL DEFAULT '',
+        signals TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX idx_edge_requests ON edge_requests(project_id, ts);
+    """,
 ]
 
 

@@ -39,7 +39,42 @@ def _units(value: str) -> int:
     return int(float(value or 0))
 
 
+def _win_cpu_times():
+    """(idle, total) from GetSystemTimes (kernel time includes idle time)."""
+    import ctypes
+    from ctypes import wintypes
+    idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+    if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        return None
+    ft = lambda f: (f.dwHighDateTime << 32) | f.dwLowDateTime
+    return ft(idle), ft(kernel) + ft(user)
+
+
+def _win_memory():
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    m = MEMORYSTATUSEX()
+    m.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+        return None
+    swap_total = max(0, m.ullTotalPageFile - m.ullTotalPhys)
+    swap_free = max(0, m.ullAvailPageFile - m.ullAvailPhys)
+    return {"total_bytes": m.ullTotalPhys, "available_bytes": m.ullAvailPhys, "used_bytes": m.ullTotalPhys - m.ullAvailPhys,
+            "swap_total_bytes": swap_total, "swap_free_bytes": min(swap_free, swap_total)}
+
+
 def cpu_times():
+    if os.name == "nt":
+        try:
+            return _win_cpu_times()
+        except (OSError, AttributeError):
+            return None
     try:
         with open("/proc/stat") as fh:
             parts = [int(x) for x in fh.readline().split()[1:]]
@@ -65,6 +100,11 @@ def cpu_percent(interval: float = 0.2):
 
 
 def memory():
+    if os.name == "nt":
+        try:
+            return _win_memory()
+        except (OSError, AttributeError):
+            return None
     info = {}
     try:
         with open("/proc/meminfo") as fh:

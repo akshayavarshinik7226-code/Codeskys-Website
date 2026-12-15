@@ -37,6 +37,7 @@ class HealthAndPages(AppTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"Codeskys", r.data)
         self.assertIn(b"/login", r.data)
+        self.assertNotIn(b"onclick=", r.data)
 
     def test_security_headers(self):
         r = self.client.get("/login")
@@ -46,7 +47,7 @@ class HealthAndPages(AppTestCase):
 
     def test_static_assets_served(self):
         for p in ("css/tokens.css", "css/app.css", "css/fonts.css", "css/site.css",
-                  "js/api.js", "js/login.js", "js/icons.js", "js/app.js",
+                  "js/api.js", "js/login.js", "js/icons.js", "js/app.js", "js/landing.js",
                   "fonts/inter-latin-400-normal.woff2"):
             r = self.client.get("/static/" + p)
             r.close()

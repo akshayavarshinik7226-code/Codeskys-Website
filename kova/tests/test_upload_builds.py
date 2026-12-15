@@ -77,8 +77,9 @@ class UploadBuildCase(CoolifyCase):
 
     def source_files(self, project_id):
         import pathlib
+        # The kept source snapshot (kova.uploads.keep_snapshot, for Data & storage) is not build input: ignored here.
         return sorted(p.name for p in (pathlib.Path(self.app.config["INSTANCE_DIR"]) / "uploads"
-                                       / str(project_id)).glob("*"))
+                                       / str(project_id)).glob("*") if not p.name.endswith(".snapshot.zip"))
 
 
 class UploadBuildTests(UploadBuildCase):
@@ -138,8 +139,11 @@ class UploadBuildTests(UploadBuildCase):
         fake = FakeCoolify()
         with mock.patch("kova.engine.requests.request", side_effect=fake):
             r = self.upload(FLASK)
-            d = self.wait(r.get_json()["deployment_id"])
-        self.assertEqual((d["status"], d["provider"]), ("failed", "static"))   # no index.html, as before
+        # Refused by the readiness check (it says why), instead of a static deployment that fails.
+        self.assertEqual(r.status_code, 422, r.get_json())
+        self.assertEqual(r.get_json()["readiness"]["kind"], "application")
+        self.assertIn("not enabled on this server", r.get_json()["error"])
+        self.assertEqual(self.app_conn().execute("SELECT COUNT(*) FROM deployments").fetchone()[0], 0)
         self.assertEqual(fake.calls, [])
 
     # ---- checks before anything is built

@@ -94,6 +94,10 @@ def build_config() -> dict:
         # http://coolify-proxy:80) used with the app's Host header instead of its public URL.
         "COOLIFY_READY_TIMEOUT": int(os.environ.get("COOLIFY_READY_TIMEOUT", "180") or 180),
         "COOLIFY_PROBE_URL": os.environ.get("COOLIFY_PROBE_URL", "").strip().rstrip("/"),
+        # Local Docker backend (kova/localdocker.py): real builds with docker compose on this machine,
+        # each app on 127.0.0.1:<port base + project id>. For a laptop without a Coolify server.
+        "LOCAL_DOCKER": os.environ.get("KOVA_LOCAL_DOCKER", "0") == "1",
+        "LOCAL_DOCKER_PORT_BASE": int(os.environ.get("KOVA_LOCAL_DOCKER_PORT_BASE", "20000") or 20000),
         # Codeskys authorization service (ForgeOps authz), see
         # forgeops/authz/WEBSITE_INTEGRATION.md. Server-side only; the website key opens
         # /internal/website/* only and never reaches a browser.
@@ -169,7 +173,9 @@ def build_config() -> dict:
         # Where the build server fetches an uploaded application's source (an address of this
         # website only the build server can reach, e.g. http://172.23.0.11:8000), and the
         # caller addresses allowed (comma-separated CIDRs). Empty URL = uploads stay static-only.
-        "BUILD_SOURCE_URL": os.environ.get("KOVA_BUILD_SOURCE_URL", "").strip().rstrip("/"),
+        # The local Docker backend reads upload archives from disk; the URL only carries the token.
+        "BUILD_SOURCE_URL": (os.environ.get("KOVA_BUILD_SOURCE_URL", "").strip().rstrip("/")
+                             or ("http://127.0.0.1:5000" if os.environ.get("KOVA_LOCAL_DOCKER") == "1" else "")),
         "BUILD_SOURCE_PEERS": os.environ.get("KOVA_BUILD_SOURCE_PEERS", "").strip(),
         # Wildcard domain for live links, e.g. "apps.codeskys.com" gives
         # https://<name>.apps.codeskys.com/. Empty = links look like /live/<name>/.

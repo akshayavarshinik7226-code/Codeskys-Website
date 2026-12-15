@@ -3,6 +3,9 @@ instance/
 __pycache__/
 *.pyc
 .venv/
-uploadsinfra/dbservice/dbservice.env
+uploads
+infra/dbservice/dbservice.env
 infra/storage/storage.env
 infra/storage/garage.toml
+instance-local/
+artifacts-local/

@@ -52,11 +52,40 @@ def _previewable(files) -> bool:
         f.lower() in ("readme.md", "readme.markdown", "readme.txt", "readme") for f in top_level(files))
 
 
+def compose_problem(files, read) -> str:
+    """Why the top-level compose file (two or more services) can never be deployed here, or "". Only
+    services that run a third-party image Codeskys does not run (and the project has no Dockerfile for)
+    count: orbitops-master's file is a local development stack (API + Prometheus + Grafana), and the API
+    it builds is the application. A compose file that only needs a setting (a password, a port) is the
+    deployment, and its own error tells the student what to change."""
+    compose = multiservice.find_compose(top_level(files))
+    text = read(compose) if compose else None
+    if compose_services(text) < 2:
+        return ""
+    try:
+        services = multiservice.parse(text)["services"]
+    except multiservice.ComposePlanError:
+        return ""
+    foreign = [(name, svc["image"]) for name, svc in services.items()
+               if isinstance(svc, dict) and not svc.get("profiles") and svc.get("image") and not svc.get("build")
+               and multiservice.image_repository(str(svc["image"]))[0] not in multiservice.DATA_IMAGES
+               and not multiservice._own_dockerfile(set(files), multiservice.image_repository(str(svc["image"]))[0])]
+    if not foreign:
+        return ""
+    try:
+        multiservice.plan(multiservice.parse(text), set(files))
+    except multiservice.ComposePlanError as exc:
+        return str(exc)
+    return ""
+
+
 def choose(files: set, read) -> str | None:
-    """The preset to build with, or None. ``read(path)`` returns a small file's text or None."""
+    """The preset to build with, or None. ``read(path)`` returns a small file's text or None.
+    A compose file Codeskys cannot deploy does not decide: what it builds is looked at instead
+    (detect() falls back to it when nothing else runs, so its own error is still reported)."""
     top = top_level(files)
     compose = multiservice.find_compose(top)
-    if compose and compose_services(read(compose)) >= 2:
+    if compose and compose_services(read(compose)) >= 2 and not compose_problem(files, read):
         return "compose"
     pkg = None
     if "package.json" in top:
@@ -83,14 +112,57 @@ def choose(files: set, read) -> str | None:
                     if _ENTRY_MARK[fw].search(text):
                         return fw
         if not names & PY_WEB and not any(w in app_py for w in ("flask", "Flask", "fastapi", "FastAPI")):
-            return "docs" if _previewable(files) else None
+            return web_framework_in_code(files, read) or ("docs" if _previewable(files) else None)
     if framework == "static":
         if _has_site(files):
             return "static"
         if unsupported_reason(files, read):
             return None                     # a Go/Rust/... app is not a README preview: refusal() explains
-        return "docs" if _previewable(files) else None
+        # No requirements.txt: a top-level file that builds a FastAPI/Flask app or imports Streamlit... decides.
+        return web_framework_in_code(files, read) or ("docs" if _previewable(files) else None)
     return framework
+
+
+# Folders that never hold the application itself.
+NOT_APP_DIRS = {"node_modules", ".git", "test", "tests", "examples", "example", "docs", "venv", ".venv", "env",
+                "site-packages", "__pycache__", "vendor", "migrations", "build", "dist"}
+_WEB_ORDER = ("streamlit", "gradio", "dash", "fastapi", "flask")
+
+
+def _web_file(name: str, text: str) -> str | None:
+    """The preset a Python file is the web entry point of, or None."""
+    if name.rsplit("/", 1)[-1].startswith(("test_", "conftest")):
+        return None
+    for fw in _WEB_ORDER:
+        if _app_match(fw, text):
+            return fw
+    return None
+
+
+def web_framework_in_code(files, read) -> str | None:
+    """The preset of the top-level Python file that is a web entry point (app.py, main.py... first)."""
+    top = sorted(f for f in top_level(files) if f.endswith(".py"))
+    for name in ([f for f in _ENTRY_ORDER if f in top] + [f for f in top if f not in _ENTRY_ORDER])[:12]:
+        fw = _web_file(name, read(name) or "")
+        if fw:
+            return fw
+    return None
+
+
+def code_roots(files, read, limit: int = 80) -> list:
+    """Folders (any depth) holding a Python file that serves a web page or API, shallowest first: where an
+    app without requirements.txt, or deeper than nested_roots looks, lives (src/main.py, a/b/c/web/app.py)."""
+    def rank(f):
+        name = f.rsplit("/", 1)[-1]
+        return (f.count("/"), _ENTRY_ORDER.index(name) if name in _ENTRY_ORDER else len(_ENTRY_ORDER), f)
+    found = []
+    candidates = [f for f in files if f.endswith(".py") and "/" in f
+                  and not set(f.split("/")[:-1]) & NOT_APP_DIRS and f.count("/") <= 6]
+    for f in sorted(candidates, key=rank)[:limit]:
+        folder = f.rsplit("/", 1)[0]
+        if folder not in found and _web_file(f, read(f) or ""):
+            found.append(folder)
+    return found
 
 
 # Python presets a requirements.txt can name together (a FastAPI backend next to a Streamlit page...).
@@ -122,7 +194,10 @@ def describe_non_web(files) -> str:
               ("Python script", sum(f.endswith(".py") for f in files)),
               ("SQL file", sum(f.endswith(".sql") for f in files)),
               ("data file", sum(f.endswith((".csv", ".xlsx", ".parquet", ".json")) for f in files)),
-              ("document", sum(f.endswith((".md", ".pdf", ".docx", ".pptx")) for f in files))]
+              ("document", sum(f.endswith((".md", ".pdf", ".docx", ".pptx")) for f in files)),
+              ("JavaScript file", sum(f.endswith((".js", ".mjs", ".cjs", ".ts")) for f in files)),
+              ("web page", sum(f.lower().endswith((".html", ".htm")) for f in files)),
+              ("archive", sum(f.lower().endswith((".zip", ".tar", ".tgz", ".gz", ".7z", ".rar")) for f in files))]
     parts = [f"{n} {what}{'s' if n != 1 else ''}" for what, n in counts if n]
     return ", ".join(parts[:5]) if parts else "no source files"
 
@@ -133,8 +208,8 @@ def refusal(files, read=None) -> str:
     if unsupported:
         return unsupported
     return (f"This project has no web application to run (it contains {describe_non_web(files)}). Codeskys "
-            "publishes websites, web apps and APIs; there is no page to show here. If the app lives in a folder, "
-            "set the Root directory in Project → Settings.")
+            "searched every folder for a website, web app or API (Flask, Django, FastAPI, Streamlit, Gradio, Node.js, "
+            "a Dockerfile...) and found none.")
 
 
 def _is_spring_boot(top, read) -> bool:
@@ -226,7 +301,17 @@ def entry_start(framework: str, files, read, keep_preset: bool = True) -> str | 
     top = sorted(f for f in top_level(files) if f.endswith(".py"))
     ordered = [f for f in _ENTRY_ORDER if f in top] + [f for f in top if f not in _ENTRY_ORDER]
     ordered += [f for f in _PACKAGE_ENTRIES if f in files]
-    for name in ordered[:16]:
+    preset_file = next((w for w in preset.split() if w.endswith(".py")), "")
+    if framework in ("streamlit", "gradio", "dash") and preset_file not in files \
+            and top_level(files) & {"requirements.txt", "pyproject.toml"}:
+        # The top is the project (its dependencies are here) but the preset would start a file that is not
+        # there (ui/Home.py holds the Streamlit page): the page further down. "streamlit run" / "python" take
+        # a path. Without dependencies at the top, the app's own folder is the root instead (nested_app).
+        deeper = sorted((f for f in files if f.endswith(".py") and "/" in f and f.count("/") <= 3
+                         and not set(f.split("/")[:-1]) & NOT_APP_DIRS),
+                        key=lambda f: (f.count("/"), f.rsplit("/", 1)[-1] not in _ENTRY_ORDER, f))
+        ordered[16:16] = [f for f in deeper if f not in ordered][:24]
+    for name in ordered[:40]:
         m = _app_match(framework, read(name) or "")
         if not m:
             continue
@@ -426,14 +511,14 @@ def machine_paths(files, read, limit: int = 8) -> list:
 
 
 def nested_roots(files: set) -> list:
-    """Folders (up to two levels down) that hold a project, shallowest first, then by name."""
+    """Folders (up to four levels down) that hold a project, shallowest first, then by name."""
     found = []
+    skip = NOT_APP_DIRS - {"build", "dist", "migrations"}
     for f in sorted(files, key=lambda p: (p.count("/"), p)):
         parts = f.split("/")
-        if 2 <= len(parts) <= 3 and parts[-1] in MARKERS + ("index.html",):
+        if 2 <= len(parts) <= 5 and parts[-1] in MARKERS + ("index.html",):
             folder = "/".join(parts[:-1])
-            if folder not in found and not any(
-                    seg in ("node_modules", ".git", "test", "tests", "examples", "docs") for seg in parts[:-1]):
+            if folder not in found and not any(seg in skip for seg in parts[:-1]):
                 found.append(folder)
     return found
 
@@ -496,7 +581,10 @@ def nested_app(files: set, read, skip=("docs",), limit: int = 6) -> tuple:
     that serves a web page wins over one whose Dockerfile only runs a script (production 2026-11-18,
     cortex.demo: phase-1's Dockerfile runs a batch job)."""
     first = (None, "")
-    for sub in latest_first(nested_roots(files))[:limit]:
+    roots = latest_first(nested_roots(files))[:limit]
+    # Then folders whose Python code serves a page (no requirements.txt there, or deeper down).
+    roots += [r for r in code_roots(files, read) if r not in roots][:limit]
+    for sub in roots:
         inner_files = {f[len(sub) + 1:] for f in files if f.startswith(sub + "/")}
         inner_read = (lambda p, sub=sub: read(f"{sub}/{p}"))
         inner = choose(inner_files, inner_read)
@@ -510,15 +598,19 @@ def nested_app(files: set, read, skip=("docs",), limit: int = 6) -> tuple:
     return first
 
 
-def detect(files: set, read) -> tuple:
-    """(preset, root folder) of the project: the top level, or a folder up to two levels down when
-    the top holds nothing runnable (only a README, notebooks, ...). (None, "") when nothing runs."""
+def detect(files: set, read, skip=("docs",)) -> tuple:
+    """(preset, root folder) of the project: the top level, or the folder that holds the app when the
+    top holds nothing runnable (only a README, notebooks, a compose file Codeskys cannot deploy...).
+    (None, "") when nothing runs; ("compose", "") when only an undeployable compose file was found, so
+    its own explanation is reported."""
     framework = choose(files, read)
     if framework not in (None, "docs"):
         return framework, ""
-    inner, sub = nested_app(files, read)
+    inner, sub = nested_app(files, read, skip=skip)
     if inner:
         return inner, sub
+    if compose_problem(files, read):
+        return "compose", ""
     return framework, ""
 
 

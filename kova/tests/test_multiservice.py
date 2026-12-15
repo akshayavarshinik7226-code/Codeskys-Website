@@ -574,11 +574,15 @@ class UploadComposeTests(UploadBuildCase):
         self.assertEqual(fetched["worker"][1], fetched["api"][1])
         self.assertEqual(self.source_files(self.project(slug)["id"]), [])
 
-    def test_a_notebook_zip_becomes_a_labelled_preview_not_a_fake_site(self):
-        _, d, slug = self.deploy_upload({"analysis.ipynb": "{}", "README.md": "# Findings",
-                                         "requirements.txt": "pandas\n"})
-        self.assertEqual(d["status"], "ready", d.get("error"))
-        self.assertEqual(self.project(slug)["framework"], "docs")
+    def test_a_notebook_zip_is_not_deployed_as_an_app_but_can_be_published_as_documentation(self):
+        fake = FakeCoolify()
+        with mock.patch("kova.engine.requests.request", side_effect=fake):
+            r = self.upload({"analysis.ipynb": "{}", "README.md": "# Findings", "requirements.txt": "pandas\n"})
+        self.assertEqual(r.status_code, 422, r.get_json())
+        report = r.get_json()["readiness"]
+        self.assertEqual((report["kind"], report["ready"]), ("notebooks", False))
+        self.assertIn("docs", report["options"])          # documentation hosting is offered, never automatic
+        self.assertEqual(fake.calls, [])
 
     def test_a_dockerfile_project_listens_on_the_port_it_exposes(self):
         dockerfile = SAFE_DOCKERFILE.rstrip("\n") + "\nEXPOSE 8080\n"
@@ -599,18 +603,19 @@ class UploadComposeTests(UploadBuildCase):
     def test_an_uploaded_vulnerable_lab_is_refused_before_the_engine_is_asked(self):
         # Juice Shop's own Dockerfile is an ordinary node image: its package name gives it away.
         fake = FakeCoolify()
-        _, d, _ = self.deploy_upload({"package.json": json.dumps({"name": "juice-shop", "scripts": {"start": "node app"}}),
-                                      "app.js": "x"}, fake)
-        self.assertEqual(d["status"], "failed")
-        self.assertIn("intentionally vulnerable", d["error"])
-        self.assertNotIn(("POST", "/services"), paths(fake))
+        with mock.patch("kova.engine.requests.request", side_effect=fake):
+            r = self.upload({"package.json": json.dumps({"name": "juice-shop", "scripts": {"start": "node app"}}),
+                             "app.js": "x"})
+        self.assertEqual(r.status_code, 422, r.get_json())
+        self.assertEqual(r.get_json()["readiness"]["kind"], "unsafe")
+        self.assertIn("intentionally vulnerable", r.get_json()["error"])
+        self.assertEqual(fake.calls, [])
 
     def test_a_terraform_zip_is_refused_with_what_it_contains(self):
         fake = FakeCoolify()
         with mock.patch("kova.engine.requests.request", side_effect=fake):
             r = self.upload({"main.tf": "x", "variables.tf": "y"})
-            d = self.wait(r.get_json()["deployment_id"])
-        self.assertEqual(d["status"], "failed")
-        self.assertIn("no web application", d["error"])
-        self.assertIn("2 Terraform files", d["error"])
+        self.assertEqual(r.status_code, 422, r.get_json())
+        self.assertIn("no web application", r.get_json()["error"])
+        self.assertIn("2 Terraform files", r.get_json()["error"])
         self.assertEqual(fake.calls, [])

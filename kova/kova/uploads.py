@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -51,7 +52,8 @@ from .ratelimit import rate_limit
 bp = Blueprint("uploads", __name__)
 
 # Never published. Directory names are matched anywhere in the path.
-SKIP_DIRS = {".git", "node_modules", "__macosx", ".svn", ".hg"}
+SKIP_DIRS = {".git", "node_modules", "__macosx", ".svn", ".hg", "__pycache__", ".venv", "venv",
+             ".pytest_cache", ".mypy_cache", ".ipynb_checkpoints"}
 SKIP_FILES = {".ds_store", "thumbs.db"}
 BLOCKED_EXT = {".exe", ".dll", ".bat", ".cmd", ".com", ".msi", ".scr", ".ps1", ".vbs", ".jar",
                ".apk", ".dmg", ".sh", ".bin"}
@@ -72,6 +74,37 @@ def upload_root(cfg) -> Path:
 
 def staged_zip(cfg, project_id, dep_id) -> Path:
     return upload_root(cfg) / str(project_id) / f"{dep_id}.zip"
+
+
+SNAPSHOT_KEEP = 5      # source snapshots kept per project (kova.projectdata: files, datasets, reviews, versions)
+
+
+def snapshot_zip(cfg, project_id, dep_id) -> Path:
+    """The deployed source of an upload deployment, kept after the build or publication removes the staged zip."""
+    return upload_root(cfg) / str(project_id) / f"{dep_id}.snapshot.zip"
+
+
+def keep_snapshot(cfg, project_id, dep_id, staged: Path):
+    """Keep ``staged`` as the deployment's source snapshot (a hard link where the disk allows it, so it takes no
+    extra space while the staged zip exists), then drop snapshots beyond the newest SNAPSHOT_KEEP."""
+    snap = snapshot_zip(cfg, project_id, dep_id)
+    try:
+        snap.unlink(missing_ok=True)
+        try:
+            os.link(staged, snap)
+        except OSError:
+            shutil.copyfile(staged, snap)
+    except OSError:
+        return
+    folder = upload_root(cfg) / str(project_id)
+    numbered = sorted((int(f.name.split(".", 1)[0]), f) for f in folder.glob("*.snapshot.zip")
+                      if f.name.split(".", 1)[0].isdigit())
+    for _n, f in numbered[:-SNAPSHOT_KEEP]:
+        f.unlink(missing_ok=True)
+
+
+def remove_snapshot(cfg, dep):
+    snapshot_zip(cfg, dep["project_id"], dep["id"]).unlink(missing_ok=True)
 
 
 def site_dir(cfg, project_id, dep_id) -> Path:
@@ -129,6 +162,47 @@ def _skip_reason(parts, is_dir):
     return None
 
 
+# A zip may list many more entries than it publishes (node_modules, .git...), but never this many.
+MAX_RAW_ENTRIES_FACTOR = 10
+
+
+def human_size(n) -> str:
+    """1 B, 900 B, 12.4 KB, 3.1 MB: a small upload is never "0.0 MB"."""
+    n = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def check_members(infos, *, max_bytes: int, max_files: int) -> list:
+    """The ``(parts, info)`` that would be extracted from ``infos`` (skip rules applied), after the
+    checks that reject the whole archive. Raises UploadError; reads no file contents."""
+    if not infos:
+        raise UploadError("The zip is empty.")
+    if len(infos) > max_files * MAX_RAW_ENTRIES_FACTOR:
+        raise UploadError(f"The zip has {len(infos):,} entries; the limit is {max_files:,} files. "
+                          "Upload the project without node_modules, virtual environments or build caches.")
+    kept, declared = [], 0
+    for info in infos:
+        if info.flag_bits & 0x1:
+            raise UploadError("The zip is password-protected. Upload an unprotected zip.")
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            raise UploadError("The zip contains a symbolic link, which is not allowed.")
+        parts = _clean_member(info.filename)
+        if not parts or _skip_reason(parts, info.is_dir()) or info.is_dir() or parts[-1].lower() in SKIP_FILES:
+            continue
+        kept.append((parts, info))
+        declared += info.file_size
+    if len(kept) > max_files:
+        raise UploadError(f"The zip has {len(kept):,} files; the limit is {max_files:,}. "
+                          "Upload the built site, not the whole project with its dependencies.")
+    if declared > max_bytes:
+        raise UploadError(f"The files add up to {human_size(declared)} once unpacked; the limit is "
+                          f"{human_size(max_bytes)}.")
+    return kept
+
+
 def unpack(zip_path: Path, dest: Path, *, max_bytes: int, max_files: int, log=None, site=True):
     """Safely extract ``zip_path`` into ``dest`` and return ``(site_root, stats)``.
     With ``site=False`` (source for a build) no index.html is needed and ``dest`` is returned."""
@@ -144,20 +218,8 @@ def unpack(zip_path: Path, dest: Path, *, max_bytes: int, max_files: int, log=No
     try:
         with zipfile.ZipFile(zip_path) as zf:
             infos = zf.infolist()
-            if not infos:
-                raise UploadError("The zip is empty.")
-            if len(infos) > max_files:
-                raise UploadError(f"The zip has {len(infos):,} files; the limit is {max_files:,}. "
-                                  "Upload the built site, not the whole project with its dependencies.")
-            declared = sum(i.file_size for i in infos)
-            if declared > max_bytes:
-                raise UploadError(f"The files add up to {declared // (1024 * 1024)} MB; the limit is "
-                                  f"{max_bytes // (1024 * 1024)} MB.")
+            check_members(infos, max_bytes=max_bytes, max_files=max_files)
             for info in infos:
-                if info.flag_bits & 0x1:
-                    raise UploadError("The zip is password-protected. Upload an unprotected zip.")
-                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
-                    raise UploadError("The zip contains a symbolic link, which is not allowed.")
                 parts = _clean_member(info.filename)
                 if not parts:
                     continue
@@ -196,6 +258,26 @@ def unpack(zip_path: Path, dest: Path, *, max_bytes: int, max_files: int, log=No
         raise UploadError("The zip has no publishable files.")
     root = find_site_root(dest) if site else dest
     return root, {"files": count, "bytes": written, "skipped": len(skipped)}
+
+
+def site_root_of(paths) -> str | None:
+    """find_site_root on a list of relative file paths (nothing extracted): the folder ("" = top)
+    that would be published, or None when there is no index.html where a site can have it."""
+    paths = set(paths)
+    root = ""
+    for _ in range(3):
+        if root + "index.html" in paths:
+            return root.rstrip("/")
+        rel = [p[len(root):] for p in paths if p.startswith(root)]
+        dirs = {p.split("/", 1)[0] for p in rel if "/" in p}
+        if len(dirs) == 1 and not any("/" not in p for p in rel):
+            root += dirs.pop() + "/"
+            continue
+        break
+    for name in BUILD_DIRS:
+        if f"{root}{name}/index.html" in paths:
+            return f"{root}{name}"
+    return None
 
 
 def find_site_root(dest: Path) -> Path:
@@ -389,11 +471,14 @@ def source_plan(zip_path: Path, root_dir: str = ""):
                 return zf.read(info).decode("utf-8", errors="replace")
             framework, inner_root = choose(rel, read), ""
             if framework in (None, "docs") and not sub:
-                # Nothing to run at the top, but an app one or two folders down (backend/, app/web/).
-                from .projectscan import nested_app
-                inner, inner_root = nested_app(rel, read, skip=("docs", "static"))
-                if inner:
-                    return {"root": root.rstrip("/"), "framework": inner, "root_dir": inner_root}
+                # Nothing to run at the top, but an app in a folder (backend/, src/, app/web/...), or the
+                # API an undeployable compose file builds; the same decision as GitHub deployments.
+                from .projectscan import detect
+                inner, inner_root = detect(rel, read, skip=("docs", "static"))
+                if inner not in (None, "docs"):
+                    if inner_root:
+                        return {"root": root.rstrip("/"), "framework": inner, "root_dir": inner_root}
+                    framework = inner
     except (zipfile.BadZipFile, OSError, RuntimeError):
         return None
     fw = FRAMEWORKS.get(framework or "")
@@ -771,13 +856,6 @@ def _sha1_and_size(path: Path):
     return h.hexdigest(), size
 
 
-def _human(n):
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
-        n /= 1024
-
-
 def _receive_zip():
     """Save the uploaded file to a temporary place and make sure it is a zip."""
     f = request.files.get("file")
@@ -799,17 +877,141 @@ def _receive_zip():
     return tmp, f.filename
 
 
-def _queue_upload(db, project, user_id, tmp: Path, filename: str):
-    """Create the deployment row, move the zip next to it and hand it to the queue."""
+CHECK_TOKEN_RE = re.compile(r"^[0-9a-f]{24}$")
+ROOT_DIR_RE = re.compile(r"^[A-Za-z0-9._ -]+(?:/[A-Za-z0-9._ -]+){0,5}$")
+
+
+def _incoming_dir(cfg) -> Path:
+    return upload_root(cfg) / "_incoming"
+
+
+def _remember(tmp: Path, user_id: int, filename: str, nested: bool = False, bundle: dict | None = None):
+    """Keep a received upload for its owner, so Deploy after the readiness check sends no file again.
+    The sweeper removes it after INCOMING_MAX_AGE."""
+    tmp.with_suffix(".json").write_text(json.dumps({"user": int(user_id), "name": filename[:200],
+                                                    "nested": nested, "bundle": bundle}))
+
+
+def _claim(cfg, token: str, user_id: int):
+    """(zip path, metadata) of a checked upload that belongs to ``user_id``; UploadError otherwise."""
+    token = str(token or "")
+    expired = UploadError("That checked upload has expired. Choose your files again.")
+    if not CHECK_TOKEN_RE.match(token):
+        raise expired
+    path = _incoming_dir(cfg) / f"{token}.zip"
+    try:
+        meta = json.loads(path.with_suffix(".json").read_text())
+    except (OSError, ValueError):
+        raise expired
+    if not path.is_file() or int(meta.get("user", -1)) != int(user_id):
+        raise expired
+    return path, meta
+
+
+def _forget(path: Path):
+    path.with_suffix(".json").unlink(missing_ok=True)
+
+
+def _obtain_upload(user):
+    """The upload of this request: a checked one (``check_token``) or a file sent now, which is kept
+    as a checked upload too. A ZIP that holds nothing but one ZIP is replaced by that inner ZIP, and a
+    bundle of archives (master.zip, kit.zip, dataset.zip, ...) by the one that holds the application."""
+    from . import readiness
+    cfg = current_app.config
+    token = request.form.get("check_token")
+    if token:
+        return _claim(cfg, token, user["id"])
+    tmp, filename = _receive_zip()
+    inner = readiness.unwrap_nested(tmp, int(cfg["MAX_UPLOAD_MB"]) * 1024 * 1024)
+    bundle = None
+    if inner is not None:
+        os.replace(inner, tmp)
+    else:
+        picked = readiness.pick_bundled(tmp, cfg, builds=source_builds_enabled(get_db(), cfg))
+        if picked is not None:
+            os.replace(picked.pop("path"), tmp)
+            bundle = picked
+    _remember(tmp, user["id"], filename, nested=inner is not None, bundle=bundle)
+    return tmp, {"user": user["id"], "name": filename, "nested": inner is not None, "bundle": bundle}
+
+
+def _requested_root(default: str = "") -> str:
+    raw = request.form.get("root_dir")
+    if raw is None:
+        return (default or "").strip("/")
+    raw = str(raw).strip().strip("/")
+    if raw and (not ROOT_DIR_RE.match(raw) or ".." in raw.split("/")):
+        raise UploadError("That application root is not a folder in your upload.")
+    return raw
+
+
+def _readiness(db, path: Path, meta: dict, root_dir: str) -> dict:
+    from . import readiness
+    cfg = current_app.config
+    depth = db.execute("SELECT COUNT(*) AS n FROM deployments WHERE status IN ('queued','building')").fetchone()["n"]
+    report = readiness.check(path, cfg, root_dir=root_dir, builds=source_builds_enabled(db, cfg), queue_depth=depth)
+    if meta.get("nested"):
+        report["warnings"].insert(0, "Your upload held one ZIP inside another; Codeskys used the inner ZIP.")
+    bundle = meta.get("bundle")
+    if bundle:
+        others = "; ".join(f"{o['name']} ({o['label'] or o['kind']})" for o in bundle["others"][:7])
+        report["warnings"].insert(0, f"Your upload bundles several archives. Codeskys deploys {bundle['used']}, the one "
+                                     "that holds the application" + (f". Also inside: {others}" if others else "")
+                                     + ". To deploy another one, upload it on its own.")
+        report["bundle"] = bundle
+    return report
+
+
+def _not_ready(report: dict, path: Path):
+    """422 with the readiness report. The upload is kept, so the student can publish the documents or
+    pick another application root without sending the files again."""
+    return jsonify(error=report["summary"], readiness=report, check_token=path.stem), 422
+
+
+def _docs_site(path: Path, meta: dict, report: dict, title: str):
+    """Replace the checked upload with its documentation site: None when that was allowed, else the
+    refusal. Only on the student's request, after they confirmed the documents may be public."""
+    from . import docsite, readiness
+    if "docs" not in report["options"]:
+        return err("This upload has no documents Codeskys can publish as a documentation site.", 422)
+    if request.form.get("confirm_public") != "1":
+        return err("Confirm that these documents may be public before publishing them.", 422)
+    if report["confidential"] and request.form.get("confirm_confidential") != "1":
+        return jsonify(error="These documents are marked confidential or owner-only ("
+                             + ", ".join(report["confidential"][:5]) + "). Confirm that they may be public.",
+                       readiness=report, check_token=path.stem), 422
+    built = docsite.build(readiness.docs_files(path, current_app.config), title)
+    path.write_bytes(docsite.to_zip(built["site"]))
+    meta["docs"] = built
+    return None
+
+
+def _queue_upload(db, project, user_id, tmp: Path, filename: str, *, root_dir=None, docs=None, job=False):
+    """Create the deployment row, move the zip next to it and hand it to the queue. ``root_dir``: the
+    application root from the readiness check; ``docs``: the documentation site built from the upload."""
     cfg = current_app.config
     digest, size = _sha1_and_size(tmp)
     same = in_flight(db, project["id"], "production", "upload", digest)
     if same is not None:            # the same file sent twice (double click, retry)
         tmp.unlink(missing_ok=True)
+        _forget(tmp)
         return same
+    if root_dir is not None and root_dir != (project["root_dir"] or ""):
+        db.execute("UPDATE projects SET root_dir = ? WHERE id = ?", (root_dir, project["id"]))
+        project = db.execute("SELECT * FROM projects WHERE id = ?", (project["id"],)).fetchone()
     # An application (not a finished site) goes to the deployment engine, built like a repository.
-    plan = source_plan(tmp, project["root_dir"] or "") if source_builds_enabled(db, cfg) else None
+    plan = source_plan(tmp, project["root_dir"] or "") if source_builds_enabled(db, cfg) and not docs and not job else None
+    if plan is not None and plan["framework"] == "docs":
+        plan = None          # a README preview is documentation hosting, which the student chooses
     provider, note = engine.STATIC, ""
+    if job:
+        # Python scripts without a web entry point: run in an isolated container (kova.pyjobs), results kept.
+        provider = engine.JOB
+        note = "Detected a Python batch / command-line project: its scripts run as an isolated job and the results are kept."
+    if docs:
+        note = (f"Documentation hosting (your choice): {len(docs['rendered'])} document(s) rendered as web pages, "
+                f"{len(docs['copied'])} file(s) linked"
+                + (f", {len(docs['skipped'])} not published (format not supported)" if docs["skipped"] else "") + ".")
     if plan is not None:
         from .gitinfo import FRAMEWORKS
         provider = engine.COOLIFY
@@ -829,8 +1031,9 @@ def _queue_upload(db, project, user_id, tmp: Path, filename: str):
                        (detected, FRAMEWORKS[detected]["port"], project["id"]))
             project = db.execute("SELECT * FROM projects WHERE id = ?", (project["id"],)).fetchone()
         note = f"Detected a {FRAMEWORKS[detected]['name']} project"
-        if plan.get("root_dir"):
-            note += f" in {plan['root_dir']}/ (Root directory set to {project['root_dir'] + '/' if project['root_dir'] else '.'}; change it in Settings)"
+        where = plan.get("root_dir") or project["root_dir"]
+        if where:
+            note += f" in {where}/ (Root directory set to {project['root_dir'] + '/' if project['root_dir'] else '.'}; change it in Settings)"
         if project["framework"] != detected:
             note += f"; building it with your {FRAMEWORKS[project['framework']]['name']} settings"
         note += "."
@@ -840,12 +1043,14 @@ def _queue_upload(db, project, user_id, tmp: Path, filename: str):
         "INSERT INTO deployments (project_id, number, status, stage, target, branch, commit_sha, commit_message, "
         "trigger, triggered_by, provider, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (project["id"], number, "queued", "queued", "production", "upload", digest,
-         f"Uploaded {os.path.basename(filename)[:80]} ({_human(size)})", "upload", user_id, provider, utcnow()))
+         f"Uploaded {os.path.basename(filename)[:80]} ({human_size(size)})", "upload", user_id, provider, utcnow()))
     dep_id = cur.lastrowid
     dest = staged_zip(cfg, project["id"], dep_id)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(tmp), str(dest))
+        _forget(tmp)
+        keep_snapshot(cfg, project["id"], dep_id, dest)
     except OSError:
         db.execute("DELETE FROM deployments WHERE id = ?", (dep_id,))
         db.commit()
@@ -853,7 +1058,7 @@ def _queue_upload(db, project, user_id, tmp: Path, filename: str):
     db.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (utcnow(), project["id"]))
     db.execute("INSERT INTO deploy_logs (deployment_id, ts, level, stage, line) VALUES (?,?,?,?,?)",
                (dep_id, utcnow(), "info", "queued",
-                f"Upload #{number} received ({_human(size)}). Waiting for a free build slot…"))
+                f"Upload #{number} received ({human_size(size)}). Waiting for a free build slot…"))
     if note:
         db.execute("INSERT INTO deploy_logs (deployment_id, ts, level, stage, line) VALUES (?,?,?,?,?)",
                    (dep_id, utcnow(), "info", "queued", note))
@@ -894,9 +1099,19 @@ def create_from_upload():
         base = slugify(name)
         slug = _unique_slug(db, base + "-site" if base in RESERVED_SLUGS else base)
     try:
-        tmp, filename = _receive_zip()
+        tmp, meta = _obtain_upload(user)
+        root_dir = _requested_root()
     except UploadError as exc:
         return err(str(exc), 422)
+    filename = meta["name"]
+    # Readiness first: nothing is created for an upload that has nothing to deploy.
+    report = _readiness(db, tmp, meta, root_dir)
+    if request.form.get("mode") == "docs":
+        refused = _docs_site(tmp, meta, report, name)
+        if refused is not None:
+            return refused
+    elif not report["ready"]:
+        return _not_ready(report, tmp)
     ttl, _ = _clean_ttl(None, db)
     now = utcnow()
     cfg = current_app.config
@@ -915,7 +1130,9 @@ def create_from_upload():
     db.commit()
     project = db.execute("SELECT * FROM projects WHERE id = ?", (pid,)).fetchone()
     try:
-        dep_id = _queue_upload(db, project, user["id"], tmp, filename)
+        dep_id = _queue_upload(db, project, user["id"], tmp, filename,
+                               root_dir=report["root_dir"] if report["deploy_as"] == "build" else None,
+                               docs=meta.get("docs"), job=report["deploy_as"] == "job")
     except UploadError as exc:
         db.execute("DELETE FROM projects WHERE id = ?", (pid,))
         db.commit()
@@ -946,10 +1163,73 @@ def reupload(slug):
     if rate_limit(db, f"upload:{user['id']}", limit=20, per_seconds=300):
         return err("You're uploading very frequently. Wait a moment and try again.", 429)
     try:
-        tmp, filename = _receive_zip()
-        dep_id = _queue_upload(db, p, user["id"], tmp, filename)
+        tmp, meta = _obtain_upload(user)
+        root_dir = _requested_root(p["root_dir"] or "")
+        report = _readiness(db, tmp, meta, root_dir)
+        if request.form.get("mode") == "docs":
+            refused = _docs_site(tmp, meta, report, p["name"])
+            if refused is not None:
+                return refused
+        elif not report["ready"]:
+            return _not_ready(report, tmp)
+        dep_id = _queue_upload(db, p, user["id"], tmp, meta["name"],
+                               root_dir=report["root_dir"] if report["deploy_as"] == "build" else None,
+                               docs=meta.get("docs"), job=report["deploy_as"] == "job")
     except UploadError as exc:
         return err(str(exc), 422)
     audit("deploy.triggered", actor_id=user["id"], target=f"#{dep_id}", project_id=p["id"], detail="file upload")
     dep = db.execute("SELECT * FROM deployments WHERE id = ?", (dep_id,)).fetchone()
     return jsonify(deployment=_dep_public(dep)), 201
+
+
+@bp.post("/api/projects/upload/check")
+@login_required
+def check_upload():
+    """The readiness report of an upload, before anything is deployed. Send ``file`` (or the
+    ``check_token`` of an earlier check, e.g. with another ``root_dir``); ``slug`` checks a new version
+    of an existing upload project with its settings. Nothing is created."""
+    user, db = current_user(), get_db()
+    if rate_limit(db, f"upload-check:{user['id']}", limit=40, per_seconds=300):
+        return err("You're checking uploads very frequently. Wait a moment and try again.", 429)
+    default_root = ""
+    slug = str(request.form.get("slug") or "").strip()
+    if slug:
+        p = _load_project(slug)
+        if p is None:
+            return err("Project not found.", 404)
+        default_root = p["root_dir"] or ""
+    try:
+        tmp, meta = _obtain_upload(user)
+        root_dir = _requested_root(default_root)
+    except UploadError as exc:
+        return err(str(exc), 422)
+    report = _readiness(db, tmp, meta, root_dir)
+    return jsonify(readiness=report, check_token=tmp.stem, filename=meta["name"])
+
+
+@bp.get("/api/projects/upload/check/<token>/docs/")
+@bp.get("/api/projects/upload/check/<token>/docs/<path:page>")
+@login_required
+def docs_preview(token, page="index.html"):
+    """The documentation site a checked upload would become, shown before anything is published.
+    Sandboxed (no scripts, no same-origin access) like every uploaded page."""
+    from flask import Response
+    from . import docsite, readiness
+    try:
+        path, meta = _claim(current_app.config, token, current_user()["id"])
+        built = docsite.build(readiness.docs_files(path, current_app.config),
+                              os.path.splitext(os.path.basename(meta.get("name") or "Project"))[0])
+    except (UploadError, zipfile.BadZipFile, OSError):
+        return err("That checked upload has expired. Choose your files again.", 404)
+    body = built["site"].get(page)
+    if body is None:
+        return err("Not found.", 404)
+    ctype = "text/html; charset=utf-8" if page.endswith(".html") else (
+        mimetypes.guess_type(page)[0] or "application/octet-stream")
+    resp = Response(body, content_type=ctype)
+    resp.headers["Content-Security-Policy"] = "sandbox; " + docsite.CSP + "; frame-ancestors 'self'"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+    resp.headers["Cache-Control"] = "no-store"
+    g.live_site = True          # keep this sandbox policy (the dashboard's CSP would replace it)
+    return resp

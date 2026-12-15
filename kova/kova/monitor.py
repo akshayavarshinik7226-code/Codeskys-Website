@@ -97,6 +97,17 @@ def probe_url(cfg, url: str) -> dict:
         if not base:
             return {"ok": None, "error": "no public URL configured"}
         url = base + url
+    if _local_app_url(cfg, url):
+        # Local Docker backend: the app's own loopback port (set by the engine, never by a user).
+        started = time.monotonic()
+        try:
+            r = requests.get(url, timeout=PROBE_TIMEOUT, allow_redirects=False, stream=True,
+                             headers={"User-Agent": "Codeskys-Uptime/1"})
+            r.close()
+            return {"ok": r.status_code < 500, "status": r.status_code,
+                    "latency_ms": int((time.monotonic() - started) * 1000), "error": ""}
+        except requests.RequestException as exc:
+            return {"ok": False, "status": None, "latency_ms": None, "error": exc.__class__.__name__}
     try:
         _, addresses = checked_target(url, cfg.get("MONITOR_ALLOW_PRIVATE", False))
     except HookError as exc:
@@ -116,6 +127,25 @@ def probe_url(cfg, url: str) -> dict:
 
 
 PROBE = probe_url
+
+
+def _local_app_url(cfg, url: str) -> bool:
+    """True only for http://127.0.0.1:<port> inside the local Docker backend's app port range, or a page
+    of this Codeskys itself when it runs on loopback (uploaded static sites under /live/ and /sites/)."""
+    if not cfg.get("LOCAL_DOCKER"):
+        return False
+    from urllib.parse import urlsplit
+    parts = urlsplit(url)
+    own = (cfg.get("PUBLIC_URL") or "").rstrip("/")
+    if own.startswith("http://127.0.0.1:") and url.startswith((own + "/live/", own + "/sites/")) and "@" not in url:
+        return True
+    base = int(cfg.get("LOCAL_DOCKER_PORT_BASE") or 20000)
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return (parts.scheme == "http" and parts.hostname == "127.0.0.1" and port is not None
+            and base < port < min(base + 40000, 65536) and not parts.username)
 
 
 def probe_due(conn, cfg, now=None, limit=40) -> int:
@@ -219,7 +249,13 @@ def check_components(conn, cfg) -> dict:
     out["queue"] = (lag < 600, None, f"oldest waiting job {lag} s")
     from .engine import coolify_settings
     cs = coolify_settings(conn, cfg)
-    if cs.get("url") and cs.get("token"):
+    if cs.get("local"):
+        from .localdocker import engine_info
+        started = time.monotonic()
+        info = engine_info()
+        out["engine"] = (bool(info.get("ok")), int((time.monotonic() - started) * 1000),
+                         f"Docker {info.get('version')}" if info.get("ok") else str(info.get("error") or "")[:200])
+    elif cs.get("url") and cs.get("token"):
         out["engine"] = _http_ok(cs["url"].rstrip("/") + "/api/health")
     from .dbservice import server_health
     servers = server_health(cfg)
@@ -412,6 +448,11 @@ def sweep(conn, cfg) -> int:
     except Exception:  # noqa: BLE001 - monitoring must never break the worker loop
         log.exception("monitor sweep")
     flush_traffic(cfg["DATABASE"]) if cfg.get("DATABASE") else None
+    try:
+        from .infra import sweep as edge_sweep
+        edge_sweep(conn, cfg)               # request log retention (kova.infra)
+    except Exception:  # noqa: BLE001
+        log.exception("edge log retention")
     keep = _iso(_now() - timedelta(days=int(cfg.get("METRICS_KEEP_DAYS", KEEP_DAYS))))
     for table, col in (("uptime_checks", "ts"), ("component_checks", "ts"), ("app_metrics", "ts"),
                        ("site_traffic", "hour"), ("monitor_alerts", "closed_at")):

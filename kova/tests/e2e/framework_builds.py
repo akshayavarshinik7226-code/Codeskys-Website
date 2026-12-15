@@ -271,6 +271,15 @@ def run_one(fw: str, work: Path) -> tuple[bool, str]:
 
 
 def main(selected):
+    # Keep the default run aligned with the fixture matrix.  FRAMEWORKS also
+    # contains deployment modes that do not have a minimal browser fixture
+    # (for example ``dash``), and indexing those used to turn an unavailable
+    # Docker run into a misleading KeyError after the real build attempt.
+    available = set(fixtures("probe"))
+    selected = selected or [fw for fw in FRAMEWORKS if fw in available]
+    unknown = [fw for fw in selected if fw not in available]
+    if unknown:
+        raise SystemExit("No framework fixture is defined for: " + ", ".join(unknown))
     work = Path(tempfile.mkdtemp(prefix="cs-fwtest-"))
     results = {}
     try:
@@ -288,4 +297,4 @@ def main(selected):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:] or list(FRAMEWORKS)))
+    sys.exit(main(sys.argv[1:]))

@@ -92,25 +92,33 @@ class UploadTests(AppTestCase):
         self.assertEqual(r.status_code, 422)
         self.assertIn("not a valid .zip", r.get_json()["error"])
 
-    def test_zip_without_index_html_fails_with_a_clear_reason(self):
+    def assert_refused_before_deploying(self, r, kind):
+        """Refused by the readiness check: no project, no deployment, nothing queued."""
+        self.assertEqual(r.status_code, 422, r.get_json())
+        self.assertEqual(r.get_json()["readiness"]["kind"], kind)
+        conn = connect(self.app.config["DATABASE"])
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM deployments").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM projects WHERE source_type = 'upload'")
+                             .fetchone()[0], 0)
+        finally:
+            conn.close()
+
+    def test_zip_without_index_html_is_refused_before_deploying(self):
         r = self.upload(make_zip({"readme.txt": "hi"}))
-        self.drain()
-        dep = self.deployment(r.get_json()["deployment_id"])
-        self.assertEqual(dep["status"], "failed")
-        self.assertIn("index.html", dep["error"])
+        self.assert_refused_before_deploying(r, "documentation")
+        self.assertIn("documentation only", r.get_json()["error"])
 
     def test_path_traversal_rejects_the_whole_upload(self):
         r = self.upload(make_zip({"index.html": "x", "../evil.txt": "pwned"}))
-        self.drain()
-        dep = self.deployment(r.get_json()["deployment_id"])
-        self.assertEqual(dep["status"], "failed")
-        self.assertIn("outside", dep["error"])
+        self.assert_refused_before_deploying(r, "invalid")
+        self.assertIn("outside", r.get_json()["error"])
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil.txt")))
 
     def test_symlinks_are_rejected(self):
         r = self.upload(make_zip({"index.html": "x"}, symlink="link"))
-        self.drain()
-        self.assertEqual(self.deployment(r.get_json()["deployment_id"])["status"], "failed")
+        self.assert_refused_before_deploying(r, "invalid")
+        self.assertIn("symbolic link", r.get_json()["error"])
 
     def test_secrets_and_junk_are_never_published(self):
         r = self.upload(make_zip({"index.html": "x", ".env": "SECRET=1", ".envrc": "export K=1", ".git/config": "c",

@@ -53,6 +53,12 @@ def platform_status():
     url, token = cs["url"], cs["token"]
     configured = bool(url and token)
     engine = {"configured": configured, "state": "unchecked" if configured else "not_configured"}
+    if cs.get("local"):
+        from . import localdocker
+        info = localdocker.cached_engine_info()
+        engine = {"configured": True, "kind": "local-docker", "state": "running" if info.get("ok") else "unavailable"}
+        if current_user()["role"] == "admin":
+            engine |= {k: info.get(k) for k in ("version", "cpus", "memory_mb", "containers_running", "error")}
     row = get_db().execute("SELECT COUNT(*) AS n FROM users").fetchone()
     is_admin = current_user()["role"] == "admin"
     out = dict(

@@ -39,6 +39,7 @@ from .jobs import enqueue, handler
 SIMULATOR = "simulator"
 COOLIFY = "coolify"
 STATIC = "static"  # uploaded files, hosted directly by Codeskys (real)
+JOB = "job"        # a Python batch / command-line project run in an isolated container (kova.pyjobs)
 
 
 class CoolifyError(RuntimeError):
@@ -61,6 +62,12 @@ class Cancelled(Exception):
 
 def coolify_settings(conn, app_config) -> dict:
     """Environment variables win; the Integrations screen is the fallback store."""
+    if app_config.get("LOCAL_DOCKER"):
+        # kova/localdocker.py stands in for Coolify: same contract, this machine's Docker.
+        return {"url": "local-docker", "token": "local", "project_uuid": "local", "server_uuid": "local",
+                "environment_name": "local", "base_domain": "", "private_key_uuid": "", "github_app_uuid": "",
+                "destination_uuid": "", "force_https": False, "tls_at_edge": False, "local": True,
+                "ready_timeout": int(app_config.get("COOLIFY_READY_TIMEOUT") or 180), "probe_url": ""}
     return {
         "url": (app_config.get("COOLIFY_URL") or get_setting(conn, "coolify_url", "") or "").rstrip("/"),
         "token": app_config.get("COOLIFY_TOKEN") or get_setting(conn, "coolify_token", "") or "",
@@ -116,6 +123,8 @@ def active_provider(conn, app_config) -> str:
     A half-configured Coolify never silently becomes a real deployment, and never
     strands a build either — it falls back to the simulator, which the UI labels.
     """
+    if app_config.get("LOCAL_DOCKER"):
+        return COOLIFY                          # the real engine, backed by kova/localdocker.py
     if get_setting(conn, "deploy_provider", SIMULATOR) == COOLIFY and coolify_ready(coolify_settings(conn, app_config)):
         return COOLIFY
     return SIMULATOR
@@ -235,6 +244,9 @@ class Coolify:
 
 def client_for(conn, app_config):
     s = coolify_settings(conn, app_config)
+    if s.get("local"):
+        from .localdocker import LocalDocker
+        return LocalDocker(app_config), s
     if not (s["url"] and s["token"]):
         raise CoolifyError("The deployment engine is not configured. An administrator must connect it in Integrations.")
     return Coolify(s["url"], s["token"]), s
@@ -560,6 +572,9 @@ def run_deployment(conn, app_config, payload, beat):
             _run_coolify(conn, app_config, dep, project, beat)
         elif dep["provider"] == STATIC:
             _run_static(conn, app_config, dep, project, beat)
+        elif dep["provider"] == JOB:
+            from .pyjobs import run_job
+            run_job(conn, app_config, dep, project, beat)
         else:
             _run_simulator(conn, app_config, dep, project, beat)
     except Cancelled:
@@ -623,6 +638,9 @@ def expire_deployment(conn, app_config, payload, beat):
     dep = conn.execute("SELECT * FROM deployments WHERE id = ?", (dep_id,)).fetchone()
     note = "Deployment expired."
     is_live = project["current_deployment_id"] == dep["id"]
+    if dep["trigger"] == "upload":
+        from . import uploads
+        uploads.remove_snapshot(app_config, dep)      # the kept source goes with the deployment
     # Credential first: even if removing the app fails below, it can no longer
     # reach protected Codeskys services.
     revoked = revoke_authz_deployment(conn, app_config, dep, "deployment expired")
@@ -638,6 +656,10 @@ def expire_deployment(conn, app_config, payload, beat):
             # serving. Retry until it is gone (the 24 h limit must actually end it).
             schedule_teardown_retry(conn, project["id"], still["provider_ref"])
             note = f"{note} Removal will be retried automatically."
+    elif dep["provider"] == JOB:
+        from .pyjobs import remove_results
+        remove_results(app_config, dep)
+        note = "Job results expired and their generated files were removed."
     elif dep["provider"] == SIMULATOR:
         note = "Simulated deployment expired; it no longer serves."
     elif dep["provider"] == "static":
@@ -896,8 +918,7 @@ def _run_static(conn, app_config, dep, project, beat):
         _log(conn, dep_id, msg, level, stage)
 
     _set(conn, dep_id, stage="initializing")
-    log("Codeskys static hosting: your files are published directly. This is a real deployment.",
-        "info", "initializing")
+    log("Static website: Codeskys publishes your files directly (no build step).", "info", "initializing")
     check()
     zip_path = uploads.staged_zip(app_config, project["id"], dep_id)
     if not zip_path.is_file():
@@ -906,7 +927,7 @@ def _run_static(conn, app_config, dep, project, beat):
         _finish(conn, dep, project, "failed", error=msg)
         return
     _set(conn, dep_id, stage="cloning")
-    log(f"Unpacking {zip_path.stat().st_size / (1024 * 1024):.1f} MB upload…", stage="cloning")
+    log(f"Unpacking the upload ({uploads.human_size(zip_path.stat().st_size)})…", stage="cloning")
     check()
     dest = uploads.site_dir(app_config, project["id"], dep_id)
     try:
@@ -923,7 +944,7 @@ def _run_static(conn, app_config, dep, project, beat):
     check()
     _set(conn, dep_id, stage="building")
     rel_root = root.relative_to(dest).as_posix()
-    log(f"Checked {stats['files']:,} files ({stats['bytes'] / (1024 * 1024):.1f} MB). "
+    log(f"Checked {stats['files']:,} files ({uploads.human_size(stats['bytes'])}). "
         f"index.html found{'' if rel_root == '.' else ' in ' + rel_root}.", "success", "building")
     _set(conn, dep_id, stage="deploying")
     stored = uploads.upload_root(app_config).resolve()
@@ -1019,6 +1040,9 @@ def _run_coolify(conn, app_config, dep, project, beat):
     api, s = client_for(conn, app_config)
     dep_id = dep["id"]
     domain, public_url = app_domains(project["slug"], s)
+    if s.get("local"):
+        from .localdocker import app_url
+        domain = public_url = app_url(app_config, project)
     remote = dep["provider_ref"]
 
     # Restart recovery: a deployment already handed to Coolify is resumed, not re-triggered.
@@ -1688,7 +1712,7 @@ def _stage_upload(conn, app_config, dep, project) -> dict:
         source = uploads.stage_build_source(app_config, project, dep, log)
     except uploads.UploadError as exc:
         raise CoolifyError(str(exc)) from None
-    log(f"Prepared {source['count']:,} uploaded files ({source['bytes'] / (1024 * 1024):.1f} MB compressed) "
+    log(f"Prepared {source['count']:,} uploaded files ({uploads.human_size(source['bytes'])} compressed) "
         "for an isolated build.")
     _set(conn, dep["id"], stage="provisioning")
     return source
@@ -1752,10 +1776,25 @@ def _poll_coolify(conn, api, dep, project, remote, domain, beat, settings=None, 
     dep_id = dep["id"]
     errors, seen_starting = 0, False
     begun = time.time()
+    streamed = 0                        # build output lines already copied (local Docker backend only)
     while time.time() < begun + BUILD_TIMEOUT:
         if _cancel_requested(conn, dep_id):
             _cancel_coolify_build(conn, api, dep_id, project, beat)
             raise Cancelled()
+        if hasattr(api, "build_lines"):
+            for line in api.build_lines(remote, streamed):
+                streamed += 1
+                if line.strip():
+                    _log(conn, dep_id, redact(line)[:2000], stage="building")
+            failure = api.build_failure(remote)
+            if failure:
+                from . import diagnosis
+                for advice in diagnosis.explain(failure, project["port"]):
+                    _log(conn, dep_id, f"Diagnosis: {advice}", "warn", "building")
+                last = failure.strip().splitlines()[-1][:300]
+                note = _restore_previous(conn, api, dep_id, project)
+                _finish(conn, dep, project, "failed", error=f"The build failed: {last}{note}")
+                return
         try:
             status = str(api.get_app(remote).get("status") or "").lower()
         except CoolifyError as exc:
@@ -1804,6 +1843,8 @@ def _poll_coolify(conn, api, dep, project, remote, domain, beat, settings=None, 
         _finish(conn, dep, project, "failed", error=problem)
         _auto_retry(conn, dep, project, checks.get("app_output", ""))
         return
+    if hasattr(api, "mark_healthy"):
+        api.mark_healthy(remote, dep_id)          # an immutable version that may be restored later
     _log(conn, dep_id, f"Deployment ready → {domain}", "success", "ready")
     _finish(conn, dep, project, "ready", url=domain)
 
@@ -1811,6 +1852,8 @@ def _poll_coolify(conn, api, dep, project, remote, domain, beat, settings=None, 
 def _cancel_coolify_build(conn, api, dep_id, project, beat):
     """Stop the service (Coolify has no cancel for a service start), retrying a few
     times, then keep it stopped with a durable job."""
+    if hasattr(api, "cancel_build"):
+        api.cancel_build(project["provider_ref"])
     for attempt in range(3):
         try:
             api.stop_app(project["provider_ref"])
@@ -2063,8 +2106,30 @@ def _auto_retry(conn, dep, project, output: str):
     enqueue_deploy(conn, cur.lastrowid)
 
 
+def _restore_previous(conn, api, dep_id, project) -> str:
+    """Local Docker backend: start the last healthy version again from its own image. Returns a note
+    for the failure message ("" when there is nothing to restore or the backend cannot)."""
+    if not hasattr(api, "restore_previous") or not project["provider_ref"]:
+        return ""
+    from .localdocker import LocalDockerError
+    try:
+        release = api.restore_previous(project["provider_ref"], dep_id)
+    except (LocalDockerError, CoolifyError) as exc:
+        _log(conn, dep_id, f"The previous version could not be started again: {exc}", "warn", "deploying")
+        return ""
+    if release is None:
+        return ""
+    _log(conn, dep_id, f"The last healthy version (deployment {release['deployment']}, image {release['image']}) "
+                       "is running again.", "warn", "deploying")
+    conn.execute("UPDATE projects SET app_state = 'running' WHERE id = ?", (project["id"],))
+    conn.commit()
+    return " The previous version is still live."
+
+
 def _stop_unready_app(conn, api, dep_id, project):
     """A build that did not go live must not stay running (crash loops, half-started apps)."""
+    if _restore_previous(conn, api, dep_id, project):
+        return
     try:
         api.stop_app(project["provider_ref"])
         _log(conn, dep_id, "The application was stopped.", "warn", "deploying")

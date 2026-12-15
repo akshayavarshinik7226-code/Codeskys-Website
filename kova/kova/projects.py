@@ -193,6 +193,10 @@ def _project_public(p, db=None, full=False):
         "deploy_count": db.execute("SELECT COUNT(*) AS n FROM deployments WHERE project_id = ?", (p["id"],)).fetchone()["n"],
     }
     out["source_type"] = p["source_type"]
+    # A Python batch / command-line project (kova.pyjobs) has results, not a website.
+    out["is_job"] = bool(latest and latest["provider"] == engine.JOB)
+    if out["is_job"]:
+        out["live_url"] = None
     out["git_provider"] = p["git_provider"]
     out["is_private"] = bool(p["is_private"])
     out["authorization"] = {
@@ -1118,7 +1122,8 @@ def app_status(slug):
     fqdn = engine.service_url(remote)
     base = (engine.coolify_settings(get_db(), current_app.config).get("base_domain") or "").lower().strip(".")
     host = (urlsplit(fqdn).hostname or "") if fqdn else ""
-    if not (base and host.endswith("." + base)):
+    local = current_app.config.get("LOCAL_DOCKER") and host == "127.0.0.1"
+    if not (local or (base and host.endswith("." + base))):
         fqdn = ""
     return jsonify(status=status, fqdn=fqdn or None)
 

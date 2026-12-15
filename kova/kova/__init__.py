@@ -80,13 +80,17 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .pipelines import bp as pipelines_bp
     from .aigateway import bp as aigateway_bp
     from .volumes import bp as volumes_bp
+    from .mission import bp as mission_bp
+    from .pyjobs import bp as pyjobs_bp
+    from .projectdata import bp as projectdata_bp
+    from .infra import bp as infra_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
                       providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, uploads_bp, upi_bp,
                       statichost_bp, outhooks_bp, sysmetrics_bp, apidocs_bp, dbservice_bp, objectstore_bp,
                       functions_bp, monitor_bp, teams_bp, mfa_bp, siteperf_bp,
                       institutions_bp, entitlements_bp, pipelines_bp,
-                      aigateway_bp, volumes_bp):
+                      aigateway_bp, volumes_bp, mission_bp, pyjobs_bp, projectdata_bp, infra_bp):
         app.register_blueprint(blueprint)
     app.wsgi_app = VersionPrefix(app.wsgi_app)
 
@@ -220,7 +224,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "style-src 'self' 'unsafe-inline'; font-src 'self'; "
             "script-src 'self'" + rzp + "; "
             "connect-src 'self'" + (" https://api.razorpay.com https://lumberjack.razorpay.com" if rzp else "") + "; "
-            + ("frame-src https://api.razorpay.com https://checkout.razorpay.com; " if rzp else "")
+            + ("frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; " if rzp else "")
             + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         )
         if request.path.startswith("/api/"):
@@ -258,6 +262,10 @@ def _start_inline_worker(app):
     app.config["_WORKER"] = worker
     worker.start_thread()
     app.logger.info("Codeskys inline queue worker started (%s)", worker.id)
+    if app.config.get("LOCAL_DOCKER"):
+        from .localdocker import start_collector
+        start_collector(app.config)                 # container metrics, as the VPS host collector does
+        app.logger.info("Codeskys local Docker metrics collector started")
 
 
 def ensure_csrf() -> str:

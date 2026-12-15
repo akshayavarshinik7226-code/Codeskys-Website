@@ -196,7 +196,9 @@
   function route(pattern, handler) {
     const keys = [];
     const rx = new RegExp("^" + pattern.replace(/:[^/]+/g, (m) => { keys.push(m.slice(1)); return "([^/]+)"; }) + "$");
-    routes.push({ rx, keys, handler });
+    // A page module loaded later (modules.js, console.js) may replace a route registered here.
+    const at = routes.findIndex((r) => r.pattern === pattern);
+    if (at >= 0) routes[at] = { pattern, rx, keys, handler }; else routes.push({ pattern, rx, keys, handler });
   }
   function parseHash() {
     let h = location.hash.replace(/^#\/?/, "");
@@ -224,7 +226,10 @@
   }
   function go(hash) { location.hash = hash; }
   function showError(e) {
-    setView(view(el("div", "", '<div class="empty"><div class="art">' + svg("alert") + '</div><h3>Something went wrong</h3><p>' + esc(e.message || "Unexpected error.") + '</p><button class="btn" onclick="location.reload()">Reload</button></div>')));
+    const empty = el("div", "empty");
+    empty.append(el("div", "art", svg("alert")), el("h3", "", "Something went wrong"),
+      el("p", "", esc(e.message || "Unexpected error.")), btn("Reload", { onClick: () => location.reload() }));
+    setView(view(empty));
   }
 
   // ---------------------------------------------------------------- layout chrome
@@ -262,6 +267,7 @@
 
   const NAV = [
     { id: "overview", label: "Overview", href: "#/", icon: "overview" },
+    { id: "mission", label: "Mission Control", href: "#/mission", icon: "bolt" },
     { id: "projects", label: "Projects", href: "#/projects", icon: "projects" },
     { id: "deployments", label: "Deployments", href: "#/deployments", icon: "deployments" },
     { id: "analytics", label: "Analytics", href: "#/analytics", icon: "analytics" },
@@ -329,8 +335,12 @@
   // Students never see the backend product name; administrators do.
   function engineLabel(provider) {
     if (provider !== "coolify") return cap(provider || "simulator");
-    return State.user && State.user.role === "admin" ? "Coolify" : "Codeskys";
+    const local = State.status && State.status.engine && State.status.engine.kind === "local-docker";
+    return State.user && State.user.role === "admin" ? (local ? "Local Docker" : "Coolify") : "Codeskys";
   }
+  // Presets whose "Runtime version" setting is the Node.js version (Python presets read runtime.txt / .python-version).
+  const NODE_FRAMEWORKS = new Set(["nextjs", "react", "cra", "vue", "nuxt", "svelte", "angular", "astro", "gatsby", "node", "nestjs"]);
+  function frameworkName(fw) { return ({ flask: "Python (Flask)", django: "Python (Django)", fastapi: "Python (FastAPI)", streamlit: "Python (Streamlit)", gradio: "Python (Gradio)", dash: "Python (Plotly Dash)", spring: "Java (Spring Boot)", laravel: "PHP (Laravel)", php: "PHP", docs: "Notebook & docs preview", docker: "Own Dockerfile", compose: "Docker Compose", static: "Static files" })[fw] || cap(fw || "unknown"); }
   function setNav(id) { currentNav = id; buildSidebar(); }
 
   // ---------------------------------------------------------------- top bar wiring
@@ -414,6 +424,11 @@
     const commands = [
       { group: "Actions", label: "New project", icon: "plus", go: "#/new" },
       { group: "Go to", label: "Overview", icon: "overview", go: "#/" },
+      { group: "Go to", label: "Mission Control", icon: "bolt", go: "#/mission" },
+      { group: "Mission Control", label: "Application fleet", icon: "cube", go: "#/mission?tab=fleet" },
+      { group: "Mission Control", label: "Deployment queue", icon: "deployments", go: "#/mission?tab=deployments" },
+      { group: "Mission Control", label: "Service dependencies", icon: "link", go: "#/mission?tab=dependencies" },
+      { group: "Mission Control", label: "Operational events", icon: "activity", go: "#/mission?tab=events" },
       { group: "Go to", label: "Projects", icon: "projects", go: "#/projects" },
       { group: "Go to", label: "Deployments", icon: "deployments", go: "#/deployments" },
       { group: "Go to", label: "Analytics", icon: "analytics", go: "#/analytics" },
@@ -511,6 +526,7 @@
   K.route("", async () => {
     K.setNav("overview"); skeletonPage();
     const d = await Api.get("/api/overview");
+    if (parseHash().path !== "") return;      // the person moved on while this loaded: do not overwrite that page
     State.buildingCount = d.stats.building; State.status = State.status || {}; State.status.provider = d.provider;
     K.setNav("overview");
     K.setCrumbs([{ label: "Overview" }]);
@@ -668,6 +684,7 @@
       { label: "Open", icon: "external", action: () => go("#/projects/" + p.slug) },
       { label: "Deploy now", icon: "rocket", action: () => triggerDeploy(p.slug) },
       { label: "Settings", icon: "settings", action: () => go("#/projects/" + p.slug + "/settings") },
+      p.is_job ? { label: "View results", icon: "analytics", action: () => go("#/projects/" + p.slug + "/results") } :
       { label: "Visit Live Site", icon: "globe", action: () => (p.production && p.production.status === "ready" ? openNew(liveUrl(p)) : toast("This project is not live yet.", "error")) },
     ]);
   }
@@ -720,6 +737,7 @@
     pickDir.onclick = (e) => { e.preventDefault(); e.stopPropagation(); dirInput.click(); };
     pickZip.onclick = (e) => { e.preventDefault(); e.stopPropagation(); input.click(); };
     let file = null, folder = null;   // folder = { entries, rootName }
+    let changed = () => {};
     const maxMb = () => State.maxUploadMb || 100;
     function show() {
       if (folder) {
@@ -734,11 +752,11 @@
     }
     function setZip(f) {
       if (f && !f.name.toLowerCase().endsWith(".zip")) { toast("That isn’t a .zip file. Drop a .zip, or drop your whole project folder.", "error"); return; }
-      file = f || null; folder = null; show();
+      file = f || null; folder = null; show(); changed();
     }
     function setFolder(res, hadSkips) {
       if (!res.entries.length) { toast("That folder has no files to upload.", "error"); return; }
-      res.skipped = hadSkips; folder = res; file = null; show();
+      res.skipped = hadSkips; folder = res; file = null; show(); changed();
     }
     input.onchange = () => setZip(input.files[0]);
     dirInput.onchange = () => { const all = dirInput.files.length; const r = ZipTools.fromInput(dirInput.files); setFolder(r, r.entries.length < all); dirInput.value = ""; };
@@ -757,6 +775,9 @@
     return {
       node,
       has: () => !!(file || folder),
+      onChange(fn) { changed = fn; },
+      clear() { file = null; folder = null; input.value = ""; show(); },
+      open() { input.click(); },
       // The file to send: the chosen zip, or the folder packed into a zip.
       async ready(onPack) {
         if (file) return file;
@@ -773,60 +794,184 @@
     const wrap = el("div", "upload-progress"); wrap.hidden = true;
     const bar = el("div", "bar"); const fill = el("div", "fill"); bar.append(fill);
     const txt = el("div", "muted small"); wrap.append(bar, txt);
-    return { node: wrap, set(f) { wrap.hidden = false; fill.style.width = Math.round(f * 100) + "%"; txt.textContent = f < 1 ? "Uploading… " + Math.round(f * 100) + "%" : "Upload complete — starting your build…"; } };
+    let done = "Upload complete — checking your project…";
+    return { node: wrap, hide() { wrap.hidden = true; }, after(t) { done = t; },
+             set(f) { wrap.hidden = false; fill.style.width = Math.round(f * 100) + "%"; txt.textContent = f < 1 ? "Uploading… " + Math.round(f * 100) + "%" : done; } };
   }
 
   function renderUpload(wrap) {
     const card = el("div", "card card-pad");
-    card.innerHTML = "<h3 style='margin:0 0 4px'>Upload your website files</h3>" +
-      "<p class='muted' style='margin:0 0 16px'>Drop your project <b>folder</b> or a <b>.zip</b> — HTML, CSS and JavaScript, or the built <b>dist</b> / <b>build</b> folder of a React, Vue or Vite project. Up to <b>" + (State.maxUploadMb || 100) + " MB</b>. Your link goes live in moments.</p>";
+    card.innerHTML = "<h3 style='margin:0 0 4px'>Upload your project</h3>" +
+      "<p class='muted' style='margin:0 0 16px'>Drop your project <b>folder</b> or a <b>.zip</b> — a website (HTML, CSS, JavaScript or a built <b>dist</b> folder) or an application's source code. Up to <b>" + (State.maxUploadMb || 100) + " MB</b>. Codeskys checks what it contains and shows how it will be deployed before anything starts.</p>";
     const nf = el("div", "field"); nf.innerHTML = "<label>Project name</label>";
     const ni = el("input", "input"); ni.placeholder = "My portfolio"; nf.append(ni);
     const lf = el("div", "field"); lf.innerHTML = "<label>Link name <span class='muted small'>(optional)</span></label>";
     const li = el("input", "input mono"); li.placeholder = "rahul-portfolio"; lf.append(li);
     const hint = el("div", "muted small", "Your link will be built from your project name."); lf.append(hint);
     li.oninput = () => { hint.textContent = li.value.trim() ? "Your link: …/" + li.value.trim().toLowerCase() : "Your link will be built from your project name."; };
-    const picker = zipPicker(); const prog = progressBar();
-    const go1 = el("button", "btn accent", "Upload & go live");
+    const picker = zipPicker(); const prog = progressBar(); const slot = el("div");
+    const go1 = el("button", "btn accent", "Check project");
     go1.style.marginTop = "14px";
-    go1.onclick = async () => {
+    const flow = uploadFlow({ picker, prog, slot, button: go1, deploy: async (fields) => {
+      if (!ni.value.trim()) throw new Error("Give your project a name.");
+      const form = new FormData();
+      form.append("name", ni.value.trim()); form.append("slug", li.value.trim());
+      Object.entries(fields).forEach(([k, v]) => form.append(k, v));
+      const r = await Api.upload("/api/projects/upload", form);
+      toast(fields.mode === "docs" ? "Publishing your documentation" : "Deployment started");
+      go("#/projects/" + r.project.slug + "/deployments/" + r.deployment_id);
+    } });
+    go1.onclick = () => {
       if (!ni.value.trim()) return toast("Give your project a name.", "error");
-      if (!picker.has()) return toast("Choose your project folder or a .zip first.", "error");
-      spin(go1, "Preparing…");
-      try {
-        const upFile = await picker.ready();
-        const form = new FormData();
-        form.append("name", ni.value.trim()); form.append("slug", li.value.trim()); form.append("file", upFile);
-        spin(go1, "Uploading…");
-        const r = await Api.upload("/api/projects/upload", form, prog.set);
-        toast("Files received");
-        go("#/projects/" + r.project.slug + "/deployments/" + r.deployment_id);
-      } catch (e) { toast(e.message, "error"); unspin(go1); }
+      flow.check();
     };
     const ff = el("div", "field"); ff.innerHTML = "<label>Your files</label>"; ff.append(picker.node);
-    card.append(nf, lf, ff, prog.node, go1);
+    card.append(nf, lf, ff, prog.node, go1, slot);
     wrap.append(card);
+  }
+
+  // Pre-deployment readiness (kova/readiness.py). The upload is checked first and the report says what
+  // Codeskys found: an application, a static website, or (documents, datasets, notebooks...) nothing
+  // to run, with what is missing. Deploy sends only the token of the checked upload, not the files again.
+  const ORIGIN = { source: "Your files", unsupported: "Not supported", infrastructure: "Codeskys server", configuration: "Settings" };
+  function uploadFlow({ picker, prog, slot, button, slug, deploy }) {
+    let token = null, rootDir = null;
+    const reset = () => { token = null; rootDir = null; clear(slot); prog.hide(); button.style.display = ""; };
+    picker.onChange(reset);
+    async function check() {
+      if (!picker.has() && !token) return toast("Choose your project folder or a .zip first.", "error");
+      spin(button, token ? "Checking…" : "Preparing…");
+      try {
+        const form = new FormData();
+        if (token) form.append("check_token", token);
+        else { const f = await picker.ready(); button.innerHTML = '<span class="spinner"></span> Uploading…'; form.append("file", f); }
+        if (slug) form.append("slug", slug);
+        if (rootDir !== null) form.append("root_dir", rootDir);
+        prog.after("Upload complete — checking your project…");
+        const r = await Api.upload("/api/projects/upload/check", form, token ? null : prog.set);
+        token = r.check_token; prog.hide(); show(r.readiness);
+      } catch (e) {
+        if (e.status === 404 || /expired/.test(e.message)) token = null;
+        toast(e.message, "error");
+      }
+      unspin(button);
+    }
+    async function send(fields, b) {
+      spin(b, "Starting…");
+      try { await deploy(Object.assign({ check_token: token, root_dir: rootDir === null ? "" : rootDir }, fields)); }
+      catch (e) {
+        unspin(b);
+        if (e.data && e.data.readiness) { token = e.data.check_token || token; show(e.data.readiness); }
+        toast(e.message, "error");
+      }
+    }
+    function show(r) {
+      if (rootDir === null && r.deploy_as === "build") rootDir = r.root_dir || "";
+      button.style.display = "none";      // the report's own buttons take over
+      clear(slot);
+      slot.append(readinessView(r, {
+        token,
+        deploy: (b) => send({}, b),
+        docs: (fields, b) => send(Object.assign({ mode: "docs" }, fields), b),
+        replace: () => { reset(); picker.clear(); picker.open(); },
+        root: (dir) => { rootDir = dir; check(); },
+      }));
+    }
+    return { check };
+  }
+
+  function readinessView(r, act) {
+    const box = el("div", "card card-pad readiness");
+    box.append(el("div", "rd-head", "<span class='badge " + (r.ready ? "live" : "bad") + "'>" + (r.ready ? "Ready to deploy" : "Not deployable") + "</span><b>" + esc(r.label || "Upload checked") + "</b>"));
+    box.append(el("p", "rd-summary", esc(r.summary)));
+    const s = r.settings || {};
+    const kinds = Object.entries(r.counts || {}).map(([k, n]) => n + " " + k + (n === 1 ? "" : "s")).join(", ");
+    const facts = [["Upload", r.size + (r.unpacked ? " · " + r.unpacked + " unpacked" : "")], ["Files", (r.file_count || 0) + (kinds ? " (" + kinds + ")" : "")]];
+    if (r.framework_name) facts.push(["Framework", r.framework_name]);
+    if (s.runtime) facts.push(["Runtime", s.runtime]);
+    if (r.deploy_as === "build") facts.push(["Application root", r.root_dir ? r.root_dir + "/" : "top of the upload"]);
+    if (r.deploy_as === "static") facts.push(["Published folder", r.root_dir ? r.root_dir + "/" : "top of the upload"]);
+    if (s.install) facts.push(["Install command", s.install]);
+    if (s.build) facts.push(["Build command", s.build]);
+    if (s.start) facts.push(["Start command", s.start]);
+    if (s.port) facts.push(["Port", String(s.port)]);
+    if ((r.services || []).length) facts.push(["Required services", r.services.join(", ")]);
+    const grid = el("div", "rd-facts");
+    facts.forEach(([k, v]) => grid.append(el("div", "kv", "<div class='k'>" + esc(k) + "</div><div class='v mono'>" + esc(v) + "</div>")));
+    box.append(grid);
+    if ((r.checks || []).length) {
+      const ul = el("ul", "rd-checks");
+      r.checks.forEach((c) => ul.append(el("li", "rd-" + c.status, svg(c.status === "pass" ? "check" : c.status === "fail" ? "x" : "alert") + "<span><b>" + esc(c.name) + "</b> — " + esc(c.detail) + "</span>")));
+      box.append(ul);
+    }
+    (r.problems || []).forEach((p) => box.append(el("div", "callout bad", "<span class='i'>" + svg("alert") + "</span><div><b>" + esc(ORIGIN[p.origin] || "Problem") + ":</b> " + esc(p.message) + "</div>")));
+    if (r.missing) box.append(el("div", "callout info", "<span class='i'>" + svg("info") + "</span><div><b>What is missing:</b> " + esc(r.missing) + "</div>"));
+    (r.warnings || []).forEach((w) => box.append(el("div", "callout warn", "<span class='i'>" + svg("alert") + "</span><div>" + esc(w) + "</div>")));
+    const roots = (r.candidates || []).filter((c) => c.deployable);
+    if (roots.length > 1) {
+      const f = el("div", "field rd-root"); f.innerHTML = "<label>Application root</label>";
+      const sel = el("select", "input");
+      roots.forEach((c) => { const o = el("option"); o.value = c.root; o.textContent = (c.root || "(top of the upload)") + " — " + c.label; if (c.root === (r.root_dir || "")) o.selected = true; sel.append(o); });
+      const use = K.btn("Use this folder", { cls: "ghost", onClick: () => act.root(sel.value) });
+      f.append(sel, use); box.append(f);
+    }
+    const files = el("details", "rd-files"); if (!r.ready) files.open = true;
+    files.append(el("summary", "", "Files detected (" + (r.file_count || 0) + (r.file_count > (r.files || []).length ? ", first " + r.files.length + " shown" : "") + ")"));
+    const fl = el("ul");
+    (r.files || []).forEach((f) => fl.append(el("li", "", "<span class='mono'>" + esc(f.path) + "</span><span class='muted small'>" + esc(f.size) + " · " + esc(f.kind) + "</span>")));
+    files.append(fl); box.append(files);
+    const actions = el("div", "rd-actions");
+    if (r.ready) { const d = el("button", "btn accent", "Deploy"); d.onclick = () => act.deploy(d); actions.append(d); }
+    actions.append(K.btn(r.ready ? "Choose different files" : "Replace source files", { cls: r.ready ? "ghost" : "accent", icon: "upload", onClick: act.replace }));
+    let docsPanel = null;
+    if ((r.options || []).includes("docs")) {
+      actions.append(K.btn("Publish as documentation…", { cls: "ghost", icon: "book", onClick: () => {
+        if (docsPanel) { docsPanel.remove(); docsPanel = null; return; }
+        docsPanel = docsPublisher(r, act); box.append(docsPanel);
+      } }));
+    }
+    box.append(actions);
+    box.querySelectorAll(".callout").forEach((c) => { c.dataset.keep = "1"; });   // real findings, never an upsell
+    return box;
+  }
+
+  // Documentation hosting is only ever the student's explicit choice, after a preview and a confirmation.
+  function docsPublisher(r, act) {
+    const wrap = el("div", "rd-docs");
+    wrap.append(el("p", "muted small", "Preview of the documentation site. Markdown, text and notebooks become web pages (no scripts; notebooks are not executed); PDFs and images are linked. Nothing is published until you confirm."));
+    const frame = el("iframe", "rd-preview"); frame.setAttribute("sandbox", ""); frame.title = "Documentation preview";
+    frame.src = "/api/projects/upload/check/" + encodeURIComponent(act.token) + "/docs/";
+    wrap.append(frame);
+    if ((r.confidential || []).length) wrap.append(el("div", "callout warn", "<span class='i'>" + svg("lock") + "</span><div><b>Marked confidential or owner-only:</b> " + r.confidential.map(esc).join(", ") + ". Publish only if you are allowed to make it public.</div>"));
+    const tick = (label) => { const l = el("label", "rd-tick"); const c = el("input"); c.type = "checkbox"; l.append(c, document.createTextNode(" " + label)); wrap.append(l); return c; };
+    const pub = tick("These documents may be public on the internet.");
+    const conf = (r.confidential || []).length ? tick("I am allowed to publish the documents marked confidential.") : null;
+    const go1 = el("button", "btn accent", "Publish documentation");
+    go1.onclick = () => {
+      if (!pub.checked || (conf && !conf.checked)) return toast("Confirm that the documents may be public first.", "error");
+      act.docs({ confirm_public: "1", confirm_confidential: conf ? "1" : "" }, go1);
+    };
+    wrap.append(go1);
+    wrap.querySelectorAll(".callout").forEach((c) => { c.dataset.keep = "1"; });
+    return wrap;
   }
 
   // Upload a new version of an uploaded project (free projects keep their original 24 hours).
   function openUploadModal(p) {
     const b = el("div");
     b.append(el("p", "muted", "Upload a new folder or .zip to replace your live site. The link stays the same, and the new version appears as soon as it is ready."));
-    const picker = zipPicker(); const prog = progressBar();
-    b.append(picker.node, prog.node);
-    const go1 = el("button", "btn accent", "Upload & update");
-    go1.onclick = async () => {
-      if (!picker.has()) return toast("Choose your project folder or a .zip first.", "error");
-      spin(go1, "Preparing…");
-      try {
-        const form = new FormData(); form.append("file", await picker.ready());
-        spin(go1, "Uploading…");
-        const r = await Api.upload("/api/projects/" + p.slug + "/upload", form, prog.set);
-        K.closeLayer(); toast("Files received");
-        go("#/projects/" + p.slug + "/deployments/" + r.deployment.id);
-      } catch (e) { toast(e.message, "error"); unspin(go1); }
-    };
-    openModal({ title: "Upload new files", desc: p.name, body: b, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), go1] });
+    const picker = zipPicker(); const prog = progressBar(); const slot = el("div");
+    const go1 = el("button", "btn accent", "Check project");
+    b.append(picker.node, prog.node, slot);
+    const flow = uploadFlow({ picker, prog, slot, button: go1, slug: p.slug, deploy: async (fields) => {
+      const form = new FormData();
+      Object.entries(fields).forEach(([k, v]) => form.append(k, v));
+      const r = await Api.upload("/api/projects/" + p.slug + "/upload", form);
+      K.closeLayer(); toast(fields.mode === "docs" ? "Publishing your documentation" : "Deployment started");
+      go("#/projects/" + p.slug + "/deployments/" + r.deployment.id);
+    } });
+    go1.onclick = () => flow.check();
+    openModal({ title: "Upload new files", desc: p.name, body: b, wide: true, foot: [K.btn("Cancel", { cls: "ghost", onClick: K.closeLayer }), go1] });
   }
 
   const TEMPLATES = [
@@ -1188,12 +1333,15 @@
   // ---------------------------------------------------------------- PROJECT DETAIL (tabs)
   const PROJECT_TABS = [["", "Overview"], ["deployments", "Deployments"], ["domains", "Domains"], ["env", "Environment"], ["activity", "Activity"], ["settings", "Settings"]];
   const PROJECT_NAV = [
-    { group: "Workspace", items: [["", "Project overview"], ["settings", "Project configuration"]] },
-    { group: "Build & delivery", items: [["deployments", "Deployments"], ["pipelines", "Pipelines"], ["previews", "Deploy previews"], ["agents", "Agent / build runners"], ["devops", "DevOps"]] },
+    { group: "Workspace", items: [["", "Project overview"], ["reviews", "Reviews"], ["results", "Results"], ["settings", "Project configuration"]] },
+    { group: "Build & delivery", items: [["deployments", "Deployments"], ["pipelines", "Pipelines"], ["previews", "Deploy previews"], ["agents", "Build runners"], ["devops", "DevOps"]] },
     { group: "Infrastructure", items: [["compute", "Cloud compute"], ["database", "Database"], ["storage", "Data & storage"], ["functions", "Functions"]] },
     { group: "Security & network", items: [["identity", "Identity & analytics"], ["security", "Web security"], ["env", "Environment variables"], ["domains", "Domain management"], ["edge", "Edge network"]] },
-    { group: "Operations", items: [["forms", "Forms"], ["observability", "Observability"], ["activity", "Activity logs"], ["docs", "Documentation"]] },
+    { group: "Operations", items: [["forms", "Forms"], ["observability", "Observability"], ["activity", "Activity logs"]] },
   ];
+  K.projectShell = (...a) => projectShell(...a);       // for page modules (results.js, console.js)
+  Object.assign(K, { storageCard: (p) => storageCard(p), volumesCard: (p) => volumesCard(p), databasesCard: (p) => databasesCard(p),
+    functionsCard: (p) => functionsCard(p), addDomain: (p) => addDomain(p), verifyDomain: (p, d) => verifyDomain(p, d), openDeployModal: (p) => openDeployModal(p) });
   async function projectShell(slug, activeTab, builder) {
     // A project's Deployments tab belongs under "Deployments" in the left menu.
     K.setNav(activeTab === "deployments" ? "deployments" : "projects");
@@ -1209,8 +1357,9 @@
     t.style.minWidth = "0"; head.append(t);
     const actions = el("div", "actions");
     const liveNow = !!p.production && p.production.status === "ready";
-    const visit = K.btn("Visit Live Site", { cls: "ghost", icon: "external", href: liveNow ? liveHref(p) : undefined });
-    if (!liveNow) { visit.disabled = true; visit.title = "Not live yet"; }
+    const visit = p.is_job ? K.btn("View results", { cls: "ghost", icon: "analytics", href: "#/projects/" + p.slug + "/results" })
+      : K.btn("Visit Live Site", { cls: "ghost", icon: "external", href: liveNow ? liveHref(p) : undefined });
+    if (!liveNow && !p.is_job) { visit.disabled = true; visit.title = "Not live yet"; }
     actions.append(visit);
     if (p.shared) actions.append(el("span", "badge", "Shared · " + esc(p.my_role)));
     if (p.my_role === "viewer") { /* read-only access: no deploy button */ }
@@ -1291,32 +1440,53 @@
   K.route("projects/:slug", (a) => projectShell(a.slug, "", async (p, body) => {
     const dd = await Api.get("/api/projects/" + p.slug + "/deployments");
     const prod = p.production;
-    const card = el("div", "card prod-card");
-    const shot = el("div", "shot");
-    const thumb = el("div", "preview-thumb " + (prod ? "" : "empty"));
-    if (prod) thumb.innerHTML = "<div class='bar'></div><div class='l1'></div><div class='l2'></div><div class='l3'></div>"; else thumb.textContent = "No production deployment yet";
-    shot.append(thumb);
-    if (prod && prod.status === "ready") { const vb = K.btn("Visit Live Site", { cls: "primary block", icon: "external", href: liveUrl(p) }); vb.style.marginTop = "12px"; shot.append(vb); }
+    const acc = p.access || {};
+    // Operational summary: every value below comes from the project, its deployments, its latest review and
+    // its stored data (kova.projectdata). Nothing is drawn when there is no data.
+    const [reviews, storage] = await Promise.all([
+      Api.get("/api/projects/" + p.slug + "/reviews").catch(() => null),
+      Api.get("/api/projects/" + p.slug + "/storage/overview").catch(() => null)]);
+    const done = dd.deployments.filter((d) => ["ready", "failed", "cancelled", "expired"].includes(d.status)).slice(0, 20);
+    const ok = done.filter((d) => d.status === "ready" || d.status === "expired").length;
+    const lastRev = reviews && reviews.reviews[0];
+    const open = lastRev ? (lastRev.counts.critical || 0) + (lastRev.counts.high || 0) : null;
+    const k = el("div", "mc-kpis ov-kpis");
+    const kpi = (label, value, foot, tone, href) => { const c = el(href ? "a" : "div", "mc-kpi " + (tone || ""), "<span>" + esc(label) + "</span><b>" + esc(value) + "</b><small>" + esc(foot) + "</small>"); if (href) c.href = href; k.append(c); };
+    kpi("Application", prod ? (STATUS_LABEL[prod.status] || prod.status) : acc.blocked ? "Expired" : "Not deployed", prod ? "deployment #" + prod.number + " · " + timeAgo(prod.finished_at || prod.created_at) : "no production deployment",
+        prod && prod.status === "ready" ? "live" : prod && prod.status === "failed" ? "bad" : "", prod ? "#/projects/" + p.slug + "/deployments/" + prod.id : "");
+    kpi("Deployment success", done.length ? Math.round(ok * 100 / done.length) + "%" : "—", done.length ? ok + " of the last " + done.length + " succeeded" : "none finished yet", done.length && ok < done.length ? "warn" : "", "#/projects/" + p.slug + "/deployments");
+    kpi("Review findings", lastRev ? String(open) + " critical/high" : "Not reviewed", lastRev ? "review #" + lastRev.id + " · " + timeAgo(lastRev.created_at) : "no review run yet", open ? "bad" : "", "#/projects/" + p.slug + "/reviews");
+    kpi("Stored data", storage ? (storage.project.used_bytes >= 1048576 ? (storage.project.used_bytes / 1048576).toFixed(1) + " MB" : Math.round(storage.project.used_bytes / 1024) + " KB") : "—",
+        storage && storage.source.files ? storage.source.files.toLocaleString() + " files in the deployed source" : storage ? "no stored source" : "not readable", "", "#/projects/" + p.slug + "/storage");
+    body.append(k);
+
+    const card = el("div", "card");
+    const head = el("div", "card-head", "<div><h3>Application</h3><p>" + esc(p.framework_name) + " · " + esc(p.source_type === "upload" ? "uploaded files" : (p.repo_full_name || p.repo_url) + " @ " + p.branch) + "</p></div><div class='actions'></div>");
+    if (prod && prod.status === "ready") $(".actions", head).append(p.is_job ? K.btn("View results", { cls: "ghost sm", icon: "analytics", href: "#/projects/" + p.slug + "/results" }) : K.btn("Visit Live Site", { cls: "ghost sm", icon: "external", href: liveUrl(p) }));
+    if (p.my_role !== "viewer") $(".actions", head).append(K.btn("Configuration", { cls: "ghost sm", icon: "settings", href: "#/projects/" + p.slug + "/settings" }));
+    card.append(head);
     if (prod && prod.status === "ready" && !prod.is_simulated && !hostingActive(p.hosting_until) && !(p.access && p.access.admin)) {
       // Only when Paid Hosting can really be bought (payments configured and checkout open).
       Api.get("/api/billing").then((bill) => {
         const offer = bill && bill.enabled && bill.checkout_open && (bill.catalog || []).find((c) => c.grants_plan === "hosting");
         if (!offer) return;
         const price = "₹" + (offer.amount / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
-        const ub = K.btn("Upgrade to Paid Hosting " + price, { cls: "accent block", icon: "rocket", href: "#/billing" });
-        ub.title = "Keep this deployment live for " + (offer.period_days >= 3650 ? "life" : offer.period_days + " days") + " instead of 24 hours"; ub.style.marginTop = "8px"; shot.append(ub);
+        const ub = K.btn("Upgrade to Paid Hosting " + price, { cls: "accent sm", icon: "rocket", href: "#/billing" });
+        ub.title = "Keep this deployment live for " + (offer.period_days >= 3650 ? "life" : offer.period_days + " days") + " instead of 24 hours"; $(".actions", head).prepend(ub);
       }).catch(() => {});
     }
-    card.append(shot);
-    const info = el("div", "info");
-    const acc = p.access || {};
+    const info = el("div", "info ov-info");
     const planBadge = acc.admin ? "<span class='badge'>Admin</span>" : acc.lifetime ? "<span class='badge live'>Lifetime</span>" : acc.is_free ? "<span class='badge accent'>Free · 24 hours</span>" : "<span class='badge live'>Paid hosting</span>";
     info.append(kv("Status", (prod ? statusChip(prod.status) : (acc.blocked ? "<span class='status expired'><i></i>Expired</span>" : "<span class='muted'>Not deployed</span>")) + " " + simBadge(prod) + " " + planBadge, true));
     const liveAddr = absUrl(liveUrl(p));
     info.append(kv("Live URL", prod && prod.status === "ready"
       ? "<a class='link' href='" + esc(liveAddr) + "' target='_blank' rel='noopener noreferrer'>" + esc(liveHost(p)) + "</a>"
       : "<span class='muted'>" + esc(liveHost(p)) + "</span>"));
-    info.append(kv("Framework", p.framework_name));
+    info.append(kv("Framework", esc(p.framework_name)));
+    info.append(kv("Application root", p.root_dir ? "<code>" + esc(p.root_dir) + "/</code>" : "<span class='muted'>top of the source</span>"));
+    info.append(kv("Start command", p.start_command ? "<code>" + esc(p.start_command) + "</code>" : "<span class='muted'>" + (p.framework === "docker" ? "from the Dockerfile (CMD / ENTRYPOINT)" : p.framework === "compose" ? "per service, from the compose file" : "the framework preset, detected at build time") + "</span>"));
+    info.append(kv("Port", p.port ? String(p.port) : "—"));
+    info.append(kv("Resources", esc((p.limits_memory || "—") + " memory · " + (p.limits_cpus || "—") + " CPU")));
     info.append(kv("Branch", "<span class='branch'>" + svg("branch", "sm") + esc(p.branch) + "</span>"));
     if (prod) { info.append(kv("Last deploy", dateTime(prod.finished_at || prod.created_at))); info.append(kv("Build time", duration(prod.duration_ms)));
       info.append(kv("Expires", acc.admin || acc.lifetime ? "Never" : prod.expires_at ? (esc(expiryLabel(prod.expires_at)) + " <span class='muted small'>(" + dateTime(prod.expires_at) + ")</span>") : "—"));
@@ -1614,7 +1784,7 @@
         const valCell = el("td");
         if (e.is_secret) {
           valCell.innerHTML = "<span class='muted mono'>" + "•".repeat(Math.min(14, e.length || 8)) + "</span>";
-          const rb = el("button", "btn sm ghost", svg("eye", "sm")); rb.style.marginLeft = "8px";
+          const rb = el("button", "btn sm ghost", "Reveal"); rb.style.marginLeft = "8px"; rb.title = "Show this secret (recorded in the activity log)";
           rb.onclick = async () => { try { const r = await Api.get("/api/projects/" + p.slug + "/env/" + e.id + "/reveal"); valCell.innerHTML = "<span class='secret-reveal'>" + esc(r.env.value) + "</span>"; } catch (err) { toast(err.message, "error"); } };
           valCell.append(rb);
         } else valCell.innerHTML = "<span class='mono'>" + esc(e.value) + "</span>";
@@ -1671,35 +1841,6 @@
   }
 
   // ---------------------------------------------------------------- DOMAINS TAB
-  K.route("projects/:slug/domains", (a) => projectShell(a.slug, "domains", async (p, body) => {
-    const d = await Api.get("/api/projects/" + p.slug + "/domains");
-    const card = el("div", "card");
-    const ch = el("div", "card-head", "<div><h3>Domains</h3><p>Connect your own domain or use the free Codeskys subdomain.</p></div><div class='actions'></div>");
-    $(".actions", ch).append(K.btn("Add domain", { cls: "accent", icon: "plus", onClick: () => addDomain(p) }));
-    card.append(ch);
-    const list = el("div", "list");
-    d.domains.forEach((dom) => list.append(domainRow(p, dom)));
-    card.append(list);
-    body.append(card);
-  }));
-  function domainRow(p, dom) {
-    const li = el("div"); li.style.cssText = "padding:16px 20px;border-top:1px solid var(--line)";
-    const top = el("div", "row");
-    const statusBadge = dom.status === "active" ? "<span class='badge live'>" + svg("check", "sm") + "Active</span>" : "<span class='badge warn'>Pending verification</span>";
-    top.innerHTML = svg("globe") + "<div style='flex:1;min-width:0'><div class='row'><b>" + esc(dom.hostname) + "</b>" + (dom.is_primary ? "<span class='badge accent'>Primary</span>" : "") + (dom.is_system ? "<span class='badge'>Codeskys subdomain</span>" : "") + "</div></div>" + statusBadge;
-    li.append(top);
-    const act = el("div", "row"); act.style.marginTop = "10px"; act.style.gap = "8px";
-    if (dom.status === "active" && !dom.is_primary) act.append(K.btn("Make primary", { cls: "ghost sm", onClick: async () => { await Api.post("/api/projects/" + p.slug + "/domains/" + dom.id + "/primary"); toast("Primary domain updated"); K.render(); } }));
-    if (!dom.is_system) {
-      if (dom.status !== "active") act.append(K.btn("Verify", { cls: "accent sm", icon: "refresh", onClick: () => verifyDomain(p, dom) }));
-      act.append(K.btn("Remove", { cls: "danger-ghost sm", icon: "trash", onClick: () => confirmModal({ title: "Remove " + dom.hostname + "?", confirmLabel: "Remove", danger: true, onConfirm: async () => { await Api.del("/api/projects/" + p.slug + "/domains/" + dom.id); toast("Domain removed"); K.render(); } }) }));
-      act.append(K.btn("DNS instructions", { cls: "ghost sm", icon: "info", onClick: () => showDns(dom) }));
-    } else {
-      act.append(K.btn("Open", { cls: "ghost sm", icon: "external", href: "/sites/" + p.slug + "/" }));
-    }
-    li.append(act);
-    return li;
-  }
   function showDns(dom) {
     if (!dom.dns) return;
     const b = el("div");
@@ -1736,33 +1877,6 @@
     return wrap;
   }
 
-  K.route("projects/:slug/previews", (a) => projectShell(a.slug, "previews", async (p, body) => {
-    const d = await Api.get("/api/projects/" + p.slug + "/deployments");
-    const rows = d.deployments.filter((x) => x.target === "preview");
-    const card = el("div", "card");
-    card.append(el("div", "card-head", "<div><h3>Deploy previews</h3><p>Preview builds are isolated from the production deployment.</p></div><span class='badge live'>Available</span>"));
-    if (!rows.length) card.append(emptyState("deployments", "No preview deployments", "Choose Preview as the target when starting a deployment.", K.btn("Create preview", { cls: "accent", icon: "plus", onClick: () => openDeployModal(p) })));
-    else rows.forEach((d1) => card.append(depRow(p, d1, d.current_id)));
-    body.append(card);
-    const info = el("div", "callout info"); info.innerHTML = svg("info") + "<div>Preview builds use the same configured deployment engine as production. Their URL is only live after the provider reports a successful build. Each deployment follows the project's configured expiry policy.</div>"; body.append(info);
-  }));
-
-  K.route("projects/:slug/agents", (a) => projectShell(a.slug, "agents", async (p, body) => {
-    const d = await Api.get("/api/projects/" + p.slug + "/deployments");
-    const running = d.deployments.filter((x) => ["queued", "building"].includes(x.status));
-    const card = moduleHeader("Build runners", "Codeskys's durable workers execute deployment jobs and recover work after restarts.", "Available", "");
-    const pad = el("div", "card-pad stack");
-    const stats = el("div", "stats");
-    stats.append(stat("deployments", "Queued / building", String(running.length), "For this project"),
-      stat("history", "Deployment jobs", String(d.deployments.length), "All recorded runs"));
-    pad.append(stats);
-    if (!running.length) pad.append(el("div", "callout info", svg("check") + "<div>No build jobs are currently running for this project.</div>"));
-    else running.forEach((x) => pad.append(depRow(p, x, d.current_id)));
-    card.append(pad); body.append(card);
-    const note = el("div", "callout warn"); note.innerHTML = svg("info") + "<div><b>Scope:</b> These are real deployment build workers. A general-purpose AI coding-agent runner (which edits repositories, executes tools and proposes code changes) is not implemented or connected yet.</div>"; body.append(note);
-    body.append(K.btn("Open deployment history", { cls: "ghost", icon: "history", href: "#/projects/" + p.slug + "/deployments" }));
-  }));
-
   K.route("projects/:slug/devops", (a) => projectShell(a.slug, "devops", async (p, body) => {
     const provs = await Api.get("/api/git/providers");
     const acc = provs.providers.find((x) => x.provider === (p.git_provider || "github"));
@@ -1790,7 +1904,7 @@
     const pad = el("div", "card-pad stack");
     pad.append(kv("Deployment engine", engineLabel(status.provider)), kv("Provider status", status.engine && status.engine.configured ? status.engine.state : "Not configured"),
       kv("Memory limit", esc(p.limits_memory || "512M")), kv("CPU limit", esc(p.limits_cpus || "0.5")), kv("Application port", String(p.port || 3000)),
-      kv("Runtime", esc(p.node_version || "Provider default")));
+      kv("Runtime", NODE_FRAMEWORKS.has(p.framework) ? "Node.js " + esc(p.node_version || "20.x") : esc(frameworkName(p.framework))));
     if (State.user.role === "admin") {
       const mem = inputField("Memory limit", p.limits_memory || "512M", "512M");
       const cpu = inputField("CPU limit", p.limits_cpus || "0.5", "0.5");
@@ -1886,72 +2000,8 @@
     body.append(K.btn("Open live CPU, memory and network use", { cls: "ghost", icon: "bolt", href: "#/projects/" + p.slug + "/compute" }));
   }));
 
-  K.route("projects/:slug/security", (a) => projectShell(a.slug, "security", async (p, body) => {
-    const env = await Api.get("/api/projects/" + p.slug + "/env");
-    const sec = moduleHeader("Project security controls", "Webhook integrity, secret handling and project access boundaries.", "Available", "");
-    const pad = el("div", "card-pad stack");
-    const secretCount = env.env.filter((x) => x.is_secret).length;
-    pad.append(kv("Project owner", p.owner ? esc(p.owner.email) : "—"), kv("Webhook signing secret", p.hooks.secret_set ? "Configured · hidden" : "Not configured"),
-      kv("Secret environment variables", String(secretCount)), kv("Project paused", p.is_paused ? "Yes" : "No"));
-    pad.append(K.btn("Manage environment secrets", { cls: "accent", icon: "key", href: "#/projects/" + p.slug + "/env" }));
-    pad.append(K.btn("Rotate webhook URLs", { cls: "ghost", icon: "refresh", onClick: () => confirmModal({ title: "Rotate project hooks?", desc: "Existing hook URLs will stop working.", confirmLabel: "Rotate", danger: true, onConfirm: async () => { await Api.post("/api/projects/" + p.slug + "/hook/rotate"); toast("Hooks rotated"); K.render(); } }) }));
-    sec.append(pad); body.append(sec);
-    const note = el("div", "callout warn"); note.innerHTML = svg("info") + "<div>Project-level password protection for previews, secret scanning, dependency scanning and a managed WAF are not currently implemented. Do not treat these as enabled.</div>"; body.append(note);
-  }));
-
-  K.route("projects/:slug/identity", (a) => projectShell(a.slug, "identity", async (p, body) => {
-    const card = moduleHeader("Identity & analytics", "Codeskys workspace identity and deployment analytics for this project.", "Available", "");
-    const pad = el("div", "card-pad stack");
-    pad.append(kv("Project owner", p.owner ? esc(p.owner.name) + " · " + esc(p.owner.email) : "—"), kv("Authentication boundary", "Codeskys student account and project ownership"));
-    pad.append(K.btn("Open account security", { cls: "accent", href: "#/settings?s=security" }));
-    pad.append(K.btn("Open project analytics", { cls: "ghost", href: "#/projects/" + p.slug + "/observability" }));
-    card.append(pad); body.append(card);
-    const note = el("div", "callout info"); note.innerHTML = svg("info") + "<div>Codeskys account sign-in and project ownership are active. An end-user authentication service (for users of the website you deploy) is a separate product module and is not yet provided by Codeskys.</div>"; body.append(note);
-  }));
-
-  // The infrastructure tabs show the working services (kova.dbservice, kova.objectstore, kova.volumes,
-  // kova.functions). Each card states plainly when its server-side service is not running.
-  K.route("projects/:slug/database", (a) => projectShell(a.slug, "database", async (p, body) => {
-    body.append(await databasesCard(p));
-  }));
-  K.route("projects/:slug/storage", (a) => projectShell(a.slug, "storage", async (p, body) => {
-    const stack = el("div", "stack"); stack.append(await storageCard(p), await volumesCard(p)); body.append(stack);
-  }));
-  K.route("projects/:slug/functions", (a) => projectShell(a.slug, "functions", async (p, body) => {
-    body.append(await functionsCard(p));
-  }));
-  K.route("projects/:slug/edge", (a) => projectShell(a.slug, "edge", async (p, body) => {
-    // kova.siteperf: what Codeskys itself does for uploaded sites. A CDN is a separate, unavailable service.
-    if (p.source_type === "upload") {
-      const c = el("div", "card card-pad stack");
-      const base = p.live_url || ("/live/" + p.slug + "/");
-      c.innerHTML = "<h3 style='margin:0'>Compression, images and cache</h3>" +
-        "<p class='muted small'>Text files over 1 KB are sent Brotli- or gzip-compressed. Images can be resized and converted to AVIF or WebP on request, for example:</p>" +
-        "<code class='small'>&lt;img src=\"/_codeskys/image?url=/img/photo.jpg&amp;w=640\" srcset=\"/_codeskys/image?url=/img/photo.jpg&amp;w=640 640w, /_codeskys/image?url=/img/photo.jpg&amp;w=1200 1200w\"&gt;</code>" +
-        "<p class='muted small'>Widths snap to 16–3840 px steps; <code>q</code> sets quality (30–95), <code>fm</code> = auto, avif, webp, jpeg or png. Every deployment starts with an empty cache. This cache is on the Codeskys server only — it is not a CDN.</p>";
-      if (p.my_role !== "viewer") c.append(K.btn("Purge cache now", { cls: "sm ghost", icon: "refresh", onClick: async () => {
-        try { const r = await Api.post("/api/projects/" + p.slug + "/cache/purge"); toast(r.files + " cached files removed"); } catch (e) { toast(e.message, "error"); } } }));
-      c.append(el("a", "link small", "Open the live site")); c.lastChild.href = base; c.lastChild.target = "_blank";
-      body.append(c);
-    }
-    const proxy = el("div", "card card-pad stack"); proxy.style.marginTop = "16px";
-    proxy.innerHTML = "<h3 style='margin:0'>Routing and HTTPS</h3>" +
-      "<p class='muted small'>Requests reach this app through the Codeskys proxy on its server, with automatic HTTPS (Let’s Encrypt) and HTTP→HTTPS redirects. " +
-      "There is one server: this is not a multi-region CDN, and no edge locations are claimed.</p>";
-    proxy.append(kv("Live address", p.live_url ? "<a class='link' target='_blank' href='" + esc(p.live_url) + "'>" + esc(p.live_url) + "</a>" : "<span class='muted'>not deployed</span>"));
-    body.append(proxy);
-  }));
-  K.route("projects/:slug/docs", (a) => projectShell(a.slug, "docs", async (p, body) => {
-    const card = el("div", "card");
-    card.append(el("div", "card-head", "<div><h3>Project documentation</h3><p>Guides for the workflows available in this project.</p></div>"));
-    const pad = el("div", "card-pad stack");
-    [["Project overview", "#/projects/" + p.slug], ["Project configuration", "#/projects/" + p.slug + "/settings"],
-     ["Environment variables", "#/projects/" + p.slug + "/env"], ["Domains", "#/projects/" + p.slug + "/domains"],
-     ["Deployments & logs", "#/projects/" + p.slug + "/deployments"], ["DevOps & webhooks", "#/projects/" + p.slug + "/devops"],
-     ["Forms", "#/projects/" + p.slug + "/forms"]].forEach(([label, href]) => pad.append(K.btn(label, { cls: "ghost", href })));
-    card.append(pad); body.append(card);
-  }));
-
+  // projects/:slug/{edge,security,identity,database,functions,previews,agents,domains,pipelines}: modules.js.
+  // projects/:slug/storage: console.js (overview, files, datasets, volumes, object storage, databases).
   // ---------------------------------------------------------------- PROJECT FORMS
   K.route("projects/:slug/forms", (a) => projectShell(a.slug, "forms", async (p, body) => {
     const d = await Api.get("/api/projects/" + p.slug + "/forms");
@@ -2895,59 +2945,6 @@
   });
 
   // ---------------------------------------------------------------- PIPELINES (kova.pipelines)
-  const PL_BADGE = { success: "ok", failed: "bad", cancelled: "warn", skipped: "", running: "accent", queued: "", pending: "", waiting_approval: "warn", cancelling: "warn" };
-  K.route("projects/:slug/pipelines", (a) => projectShell(a.slug, "pipelines", async (p, body) => {
-    const d = await Api.get("/api/projects/" + p.slug + "/pipelines");
-    const canEdit = p.my_role !== "viewer";
-    if (!d.available) body.append(el("div", "callout info", svg("info") + "<div>Pipelines are not available on this Codeskys server yet: no pipeline runner is configured. You can still write and validate <code>codeskys.yml</code> here.</div>"));
-    const ed = el("div", "card card-pad stack");
-    ed.append(el("h3", "", "codeskys.yml"));
-    ed.append(el("p", "muted small", "Jobs run in isolated containers on the pipeline runner. Images allowed on this server: " + d.images.map((x) => "<code>" + esc(x) + "</code>").join(", ") + ". Format: <code>docs/PIPELINES.md</code>."));
-    const ta = el("textarea", "input mono"); ta.rows = 16; ta.value = d.yaml || "version: 1\non:\n  push: {branches: [main]}\n  manual: true\njobs:\n  test:\n    stage: test\n    image: " + d.images[0] + "\n    run: [\"npm ci\", \"npm test\"]\n"; ta.disabled = !canEdit;
-    ed.append(ta);
-    const msg = el("div", "small"); if (d.problem) msg.innerHTML = "<span class='bad'>Saved config has problems: " + esc(d.problem) + "</span>"; ed.append(msg);
-    if (canEdit) {
-      const row = el("div", "row");
-      row.append(K.btn("Validate", { cls: "ghost sm", onClick: async () => { const r = await Api.post("/api/projects/" + p.slug + "/pipelines/validate", { yaml: ta.value }); msg.innerHTML = r.ok ? "Valid: " + Object.keys(r.config.jobs).length + " jobs." : "<span class='bad'>" + esc(r.error) + "</span>"; } }),
-        K.btn("Save", { cls: "accent sm", onClick: async () => { try { await Api.put("/api/projects/" + p.slug + "/pipelines/config", { yaml: ta.value }); toast("Pipeline saved"); K.render(); } catch (e) { msg.innerHTML = "<span class='bad'>" + esc(e.message) + "</span>"; } } }));
-      if (d.available && d.yaml) row.append(K.btn("Run pipeline", { cls: "sm", icon: "play", onClick: async () => { try { const r = await Api.post("/api/projects/" + p.slug + "/pipelines/runs", {}); go("#/projects/" + p.slug + "/pipelines/" + r.run.id); } catch (e) { toast(e.message, "error"); } } }));
-      ed.append(row);
-    }
-    body.append(ed);
-    const sc = el("div", "card card-pad stack"); sc.style.marginTop = "16px";
-    sc.append(el("h3", "", "Pipeline secrets"), el("p", "muted small", "Encrypted; given only to jobs that list them under <code>secrets:</code>, and replaced by *** in logs."));
-    d.secrets.forEach((k) => { const r = el("div", "row small", "<code style='flex:1'>" + esc(k) + "</code>"); if (canEdit) r.append(K.btn("Delete", { cls: "sm danger-ghost", onClick: async () => { await Api.del("/api/projects/" + p.slug + "/pipelines/secrets/" + encodeURIComponent(k)); K.render(); } })); sc.append(r); });
-    if (canEdit) { const f = el("div", "row"); const k = el("input", "input mono"); k.placeholder = "NAME"; const v = el("input", "input"); v.type = "password"; v.placeholder = "value"; v.style.flex = "1";
-      f.append(k, v, K.btn("Add", { cls: "sm", onClick: async () => { try { await Api.put("/api/projects/" + p.slug + "/pipelines/secrets", { key: k.value.trim(), value: v.value }); K.render(); } catch (e) { toast(e.message, "error"); } } })); sc.append(f); }
-    body.append(sc);
-    const runs = el("div", "card"); runs.style.marginTop = "16px";
-    runs.append(el("div", "card-head", "<div><h3>Runs</h3><p>Latest 30</p></div>"));
-    if (!d.runs.length) runs.append(el("div", "card-pad muted", "No runs yet."));
-    d.runs.forEach((r) => { const row = el("a", "card-pad row"); row.href = "#/projects/" + p.slug + "/pipelines/" + r.id; row.style.borderTop = "1px solid var(--line)";
-      row.innerHTML = "<b>#" + r.number + "</b><span class='badge " + (PL_BADGE[r.status] || "") + "'>" + esc(r.status) + "</span><span class='muted small' style='flex:1'>" + esc(r.trigger) + " · " + esc(r.branch || "") + (r.commit_sha ? " · <code>" + esc(r.commit_sha.slice(0, 7)) + "</code>" : "") + "</span><span class='muted small'>" + esc(timeAgo(r.created_at)) + "</span>";
-      runs.append(row); });
-    body.append(runs);
-  }));
-  K.route("projects/:slug/pipelines/:runId", (a) => projectShell(a.slug, "pipelines", async (p, body) => {
-    const r = (await Api.get("/api/projects/" + p.slug + "/pipelines/runs/" + a.runId)).run;
-    const canEdit = p.my_role !== "viewer";
-    const head = el("div", "row");
-    head.append(el("h3", "", "Pipeline #" + r.number), el("span", "badge " + (PL_BADGE[r.status] || ""), esc(r.status)), el("span", "muted small", esc(r.trigger) + " · " + esc(r.branch || "") + (r.pr_number ? " · PR #" + r.pr_number : "")));
-    if (canEdit && ["running", "cancelling"].includes(r.status)) head.append(K.btn("Cancel", { cls: "sm danger-ghost", onClick: async () => { await Api.post("/api/projects/" + p.slug + "/pipelines/runs/" + r.id + "/cancel"); K.render(); } }));
-    if (canEdit && ["failed", "cancelled"].includes(r.status)) head.append(K.btn("Re-run failed jobs", { cls: "sm", icon: "refresh", onClick: async () => { await Api.post("/api/projects/" + p.slug + "/pipelines/runs/" + r.id + "/retry"); K.render(); } }));
-    head.append(K.btn("Refresh", { cls: "sm ghost", onClick: () => K.render() }));
-    body.append(head);
-    r.jobs.forEach((j) => {
-      const c = el("div", "card card-pad stack"); c.style.marginTop = "12px";
-      c.append(el("div", "row", "<b>" + esc(j.name) + "</b><span class='muted small'>" + esc(j.stage) + (j.needs.length ? " · after " + esc(j.needs.join(", ")) : "") + (j.environment ? " · " + esc(j.environment) : "") + "</span><span class='badge " + (PL_BADGE[j.status] || "") + "'>" + esc(j.status.replace("_", " ")) + "</span>" + (j.duration_ms != null ? "<span class='muted small'>" + duration(j.duration_ms) + "</span>" : "")));
-      if (j.status === "waiting_approval" && canEdit) c.append(K.btn("Approve" + (j.environment === "production" ? " production deploy" : ""), { cls: "accent sm", onClick: async () => { try { await Api.post("/api/projects/" + p.slug + "/pipelines/runs/" + r.id + "/jobs/" + j.id + "/approve"); toast("Approved"); K.render(); } catch (e) { toast(e.message, "error"); } } }));
-      if (j.deployment_id) { const l = el("a", "link small", "Deployment created"); l.href = "#/projects/" + p.slug + "/deployments/" + j.deployment_id; c.append(l); }
-      if (j.artifact && canEdit) { const l = el("a", "link small", "Download artifacts (" + fmtBytes(j.artifact.size) + ", until " + esc(j.artifact.expires_at.slice(0, 10)) + ")"); l.href = "/api/projects/" + p.slug + "/pipelines/artifacts/" + j.artifact.id; c.append(l); }
-      if (j.log) { const pre = el("pre", "log mono small"); pre.textContent = j.log; pre.style.maxHeight = "320px"; pre.style.overflow = "auto"; c.append(pre); }
-      body.append(c);
-    });
-  }));
-
   // ---------------------------------------------------------------- GLOBAL DEPLOYMENTS
   K.route("deployments", async (_a, params) => {
     K.setNav("deployments"); skeletonPage();

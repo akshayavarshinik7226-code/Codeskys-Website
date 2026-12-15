@@ -57,6 +57,15 @@ staging, not released) · **HOST READY** (VPS service running, website code not 
 | 8 Dec 01:00–01:40 | — | Live QA (see Batch 2 result); signed URLs failed: no public S3 endpoint |
 | 9 Dec 10:52 | — | Approved. `/root/pre-v5b/storage.sh`: storage.apps.codeskys.com live; signed PUT/GET from outside PASS; 5 student apps 200/307 after the Caddy restart |
 | 9 Dec 11:10 | — | MariaDB + MongoDB probes PASS; cleanup (projects, bucket, function, DBs, users 34/35, staging container) |
+| 9 Dec | (this commit) | **Pre-deployment readiness for uploads** (brief "Universal intelligent deployment engine", 9 Dec): FlowForge_project.zip (one Markdown spec) was queued as a static deployment and failed in the worker. Now `kova/readiness.py` classifies every upload before any project/deployment row exists (application / static / documentation / dataset / notebooks / scripts / unsupported / unsafe / invalid / empty), with files found, what is missing, framework, root, commands, runtime, services, disk + queue checks, application-root candidates. Upload endpoints refuse non-ready uploads with the report (422); `POST /api/projects/upload/check` keeps the checked ZIP under a per-user token (Deploy sends no file again). Opt-in documentation hosting (`kova/docsite.py`, escape-first Markdown/notebook renderer, sandboxed preview, "may be public" + separate confidential confirmation). README/notebook previews are no longer built automatically. Sizes in B/KB/MB. One-level nested ZIP unwrap; `__pycache__`/`.venv`/`venv` ignored; file limit counts kept files. Fixed `api.js` duplicate `upload` (progress + error body were lost). 33 new tests (`tests/test_readiness.py`), 7 existing tests updated to the new behaviour; local headless-Chrome pass 1280/390 px, 0 JS errors |
+| 14 Dec | — | Continuation audit: recovered branch/infrastructure records; public Chrome smoke test reached `https://codeskys.com/` with HTTP 200; branch-only CSP and mobile overflow fixes; full local suite 960 passed / 43 skipped, targeted readiness suite 85 passed, browser E2E 20/20. No production mutation. See `docs/CONTINUATION_AUDIT_2026-12-14.md`. |
+| 14 Dec | — | Permanent upload classification regression: a one-document specification is refused before any project/deployment row exists; valid apps with documentation/data remain deployable; nested wrappers and one-level nested ZIPs are covered. Readiness suite 33 passed / 4 subtests. Added `docs/NETLIFY_FEATURE_PARITY.md`. |
+
+## 14 Dec candidate artifact and framework audit
+
+- No FlowForge archive was found in workspace, local storage, Git history, or local DB (0 projects / 0 deployments).
+- Optional-test skip gates were classified. The supported framework E2E attempt was 0/15 because Docker Desktop's Linux engine named pipe was unavailable.
+- The framework harness default matrix was corrected to exclude modes without fixtures and reject unknown names clearly.
 
 ## Batch 2 result (8–9 Dec 2026)
 
@@ -83,3 +92,33 @@ staging, not released) · **HOST READY** (VPS service running, website code not 
 1. **Runner fix** — `/root/pre-v5a/runners.sh`: 2 files + 1 env line + restart of the two runner units. No user-facing downtime (function/pipeline runs are already failing).
 2. **Website cutover** — `/root/pre-v5a/apply.sh`: final DB backup, MariaDB env keys, website + gateway recreated on `sha256:51c09f99…` (~10 s of website restart, as in V4: 24 s window). Student app containers not touched. Rollback: `rollback.sh` (rehearsed).
 3. After both: live browser QA with temporary admin + student (deploy, database, bucket, function invoke from a deployed app), then merge to `main`.
+
+## 15 Dec 2026 — local-only programme (Bluehost expired; laptop only)
+
+Machine: i5-1035G1, 8 logical CPUs, 7.7 GB RAM (≈0.7–1 GB free with Chrome open), 161 GB free disk. Docker Desktop
+29.8.0 (per-user install) was simply not running; started; WSL2 VM capped by `%USERPROFILE%\.wslconfig`
+(memory=3GB, processors=4, swap=2GB — delete the file to restore defaults). `forgeops-full-test` compose stack
+(9 containers, ~0.4 GB) auto-starts with Docker; left running.
+
+Done (local branch, uncommitted):
+* **Local Docker engine** `kova/localdocker.py` (`KOVA_LOCAL_DOCKER=1`, set in START/SETUP-CODESKYS.bat): Coolify
+  contract on `docker compose`; same checks as production; app on `127.0.0.1:<20000+project id>`; build output
+  streamed into the deploy log; image per deployment `codeskys-local/<slug>:d<id>`; failed version → last healthy
+  release restarted and verified; memory admission check; local metrics collector → `app_metrics`.
+  E2E `tools/local_deploy_e2e.py`: PASS (v1 42 = 19+23; broken v2 failed with traceback + diagnosis; v1 kept serving).
+* **Mission Control** `#/mission` (`kova/mission.py`, `static/js/mission.js`): 6 workspaces (overview, fleet,
+  deployments, dependencies, events, infrastructure), live refresh, CSV/JSON export, keys 1–6 / r / `/`.
+* Fixes: Windows host CPU/RAM (ctypes); uptime probe refused local `http://` apps → false "down" alerts (39 bogus
+  checks deleted locally, alerts closed with a note); engine component check; global 64 px phone overflow
+  (`.search-trigger` override, `.layout-2` `1fr`→`minmax(0,1fr)`); Overview stale-render race; engine label
+  "Local Docker"; Compute runtime label.
+* **Python jobs + Application Results Studio** (`kova/pyjobs.py`, `static/js/results.js`): NEXORA verified,
+  see `docs/PROJECT_LAB_NEXORA.md`.
+* Free-tier research collected 15 Dec (official pages: Netlify 300 credits; Vercel Hobby 100 deploys/day,
+  1 concurrent build, 45 min build; Render free web 750 h + 15 min spin-down, Postgres 1 GB expires 30 days;
+  Railway Free $5/month, 0.5 GB RAM/service; Cloudflare Pages 500 builds/month; Firebase Spark: no Functions /
+  Storage / App Hosting; Supabase Free 2 projects, 500 MB DB, pause after 1 week; GitHub Free $12 Actions credit,
+  public repos free; Coolify self-hosted free) — matrix document NOT yet written.
+
+Next (in order): Preview Studio brief (remove the two preview banners, six workspaces); parity matrix doc;
+remaining project-lab projects (owner supplies 2 more); commit after owner review.
