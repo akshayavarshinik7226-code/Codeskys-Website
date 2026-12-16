@@ -238,8 +238,16 @@ def required_files(install: str, start: str) -> list[tuple[str, list[str]]]:
         tokens = shlex.split(start or "")
     except ValueError:
         return needs
-    if not tokens or any(t.split("=", 1)[0] in _BASE_DIR_OPTS for t in tokens):
+    if not tokens:
         return needs
+    base = ""
+    for i, token in enumerate(tokens):
+        opt, sep, value = token.partition("=")
+        if opt in _BASE_DIR_OPTS or opt == "--pythonpath":
+            value = value if sep else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            if not re.fullmatch(r"[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)*", value):
+                return needs  # retain existing handling of custom/absolute paths
+            base = value
     if tokens[0] == "exec":
         tokens = tokens[1:]
     cmd = tokens[0] if tokens else ""
@@ -250,12 +258,12 @@ def required_files(install: str, start: str) -> list[tuple[str, list[str]]]:
                 skip = False
                 continue
             if tok.startswith("-"):
-                skip = tok in _VALUE_OPTS
+                skip = tok in _VALUE_OPTS or tok in _BASE_DIR_OPTS
                 continue
             m = _APP_REF.match(tok)
             module = m.group(1) if m else (tok if cmd == "gunicorn" and _MODULE.match(tok) else "")
             if module:
-                needs.append((f"the module {module} that the start command runs", _module_files(module)))
+                needs.append((f"the module {module} that the start command runs", [f"{base}/{p}" if base else p for p in _module_files(module)]))
             break
     elif cmd in ("python", "python3") and len(tokens) > 1 and tokens[1].endswith(".py"):
         needs.append((tokens[1], [tokens[1]]))

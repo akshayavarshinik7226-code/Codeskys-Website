@@ -301,6 +301,14 @@ def entry_start(framework: str, files, read, keep_preset: bool = True) -> str | 
     top = sorted(f for f in top_level(files) if f.endswith(".py"))
     ordered = [f for f in _ENTRY_ORDER if f in top] + [f for f in top if f not in _ENTRY_ORDER]
     ordered += [f for f in _PACKAGE_ENTRIES if f in files]
+    if framework in ("fastapi", "flask"):
+        deeper = sorted((f for f in files if f.endswith(".py") and 1 <= f.count("/") <= 6
+                         and not set(f.split("/")[:-1]) & NOT_APP_DIRS
+                         and not any(part.startswith(".") for part in f.split("/"))
+                         and all(part.isascii() and part.isidentifier() for part in f[:-3].split("/"))
+                         and not f.rsplit("/", 1)[-1].startswith("test_")),
+                        key=lambda f: (f.rsplit("/", 1)[-1] not in _ENTRY_ORDER, f.count("/"), f))
+        ordered += [f for f in deeper if f not in ordered][:40]
     preset_file = next((w for w in preset.split() if w.endswith(".py")), "")
     if framework in ("streamlit", "gradio", "dash") and preset_file not in files \
             and top_level(files) & {"requirements.txt", "pyproject.toml"}:
@@ -322,10 +330,24 @@ def entry_start(framework: str, files, read, keep_preset: bool = True) -> str | 
             start = f"python {name}"
         elif not all(part.isidentifier() for part in module.split(".")):
             return None
-        elif framework == "fastapi":
-            start = f"uvicorn {module}:{m.group(1)} --host 0.0.0.0 --port 8000"
         else:
-            start = f"gunicorn {module}:{m.group(1)} -b 0.0.0.0:8000"
+            # A source-layout package may import its siblings by their top-level names.
+            # Keep the build context (requirements/data) intact; move only the import base.
+            parts = name.split("/")
+            base = ""
+            if len(parts) >= 3 and parts[0] in ("src", "backend") and \
+                    f"{parts[0]}/{parts[1]}/__init__.py" in files and \
+                    f"{parts[0]}/__init__.py" not in files:
+                base = parts[0]
+                module = ".".join(parts[1:])[:-3]
+            if framework == "fastapi":
+                start = f"uvicorn {module}:{m.group(1)} --host 0.0.0.0 --port 8000"
+                if base:
+                    start += f" --app-dir {base}"
+            else:
+                start = f"gunicorn {module}:{m.group(1)} -b 0.0.0.0:8000"
+                if base:
+                    start += f" --pythonpath {base}"
         return None if start == preset and keep_preset else start
     return None
 
@@ -728,6 +750,11 @@ def python_imports(files, read) -> set:
     import sys
     local = {f.rsplit("/", 1)[-1][:-3] for f in files if f.endswith(".py")}
     local |= {f.split("/")[0] for f in files if "/" in f}
+    # Packages below conventional source roots are local, not PyPI dependencies.
+    for f in files:
+        parts = f.split("/")
+        if len(parts) >= 3 and parts[0] in ("src", "backend") and parts[-1] == "__init__.py":
+            local.add(parts[1])
     names = set()
     for f in _python_sources(files):
         for m in _IMPORT.finditer(read(f) or ""):

@@ -21,3 +21,13 @@ def login_page():
     if current_user() is not None:
         return redirect(url_for("pages.home"))
     return render_template("login.html", **_ctx())
+
+
+@bp.get("/admin")
+def admin_page():
+    user = current_user()
+    if user is None:
+        return redirect(url_for("pages.login_page"))
+    if user["role"] != "admin":
+        return "Administrator access required.", 403
+    return redirect(url_for("pages.home") + "#/platform?t=projects")

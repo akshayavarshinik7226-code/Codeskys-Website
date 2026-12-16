@@ -1,0 +1,201 @@
+[
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/settings",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/pipelines",
+    "missing": [],
+    "problems": [],
+    "action": "validate shows error",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/edge",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/database",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/storage",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/functions",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/compute",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/observability",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/projects/web-app/forms",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/settings?s=teams",
+    "missing": [],
+    "problems": [],
+    "action": "team created; 2FA modal shows key; recovery codes visible",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": "settings sub-navigation row"
+  },
+  {
+    "who": "sam",
+    "screen": "#/billing",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "sam",
+    "screen": "#/learning",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "vic",
+    "screen": "#/projects/web-app",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "ines",
+    "screen": "#/learning",
+    "missing": [],
+    "problems": [],
+    "action": "import: temporary password shown",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "ines",
+    "screen": "#/learning/assignments/{assignment}",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "admin",
+    "screen": "#/platform?t=status",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "admin",
+    "screen": "#/platform?t=ai",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "admin",
+    "screen": "#/platform?t=system",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "admin",
+    "screen": "#/team",
+    "missing": [],
+    "problems": [],
+    "action": "limits modal open",
+    "phone_overflow_px": 64,
+    "baseline_overflow_px": 64,
+    "known_overflow": null
+  },
+  {
+    "who": "public",
+    "screen": "/status",
+    "missing": [],
+    "problems": [],
+    "action": "",
+    "phone_overflow_px": 0,
+    "baseline_overflow_px": 0
+  }
+]

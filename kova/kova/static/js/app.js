@@ -4193,9 +4193,38 @@
     const card = el("div", "card");
     body.append(card);
     const d = await Api.get("/api/admin/projects");
+    const selected = new Set();
+    const toolbar = el("div", "card-pad row"); toolbar.style.flexWrap = "wrap";
+    const results = el("div", "card-pad");
+    const count = el("span", "muted", "0 selected");
+    const buttons = [];
+    let busy = false;
+    const update = () => { count.textContent = selected.size + " selected"; buttons.forEach(b => b.disabled = busy || !selected.size); };
+    const run = async (action) => {
+      if (busy || !selected.size || !window.confirm(action + " selected projects?")) return;
+      busy = true; update(); results.replaceChildren();
+      try {
+        for (const p of d.projects.filter(p => selected.has(p.slug))) {
+          const line = el("div", "small"); results.append(line);
+          try {
+            if (action === "deploy" && p.source_type === "upload") throw new Error("Use Upload new files for this project.");
+            const path = "/api/projects/" + encodeURIComponent(p.slug) + (action === "deploy" ? "/deploy" : "/app/" + action);
+            await Api.post(path, {});
+            line.textContent = p.name + ": " + (action === "deploy" ? "Deployment queued" : "Request accepted");
+          } catch (e) { line.textContent = p.name + ": " + e.message; }
+        }
+      } finally { busy = false; update(); }
+    };
+    toolbar.append(K.btn("Upload project", {cls:"accent", href:"#/new?tab=upload"}), K.btn("New project", {href:"#/new"}), count);
+    for (const action of ["deploy", "start", "stop", "restart"]) {
+      const button = K.btn(action[0].toUpperCase()+action.slice(1)+" selected", {cls:"sm", onClick:()=>run(action)});
+      buttons.push(button); toolbar.append(button);
+    }
+    toolbar.append(K.btn("Refresh", {onClick:()=>K.render()}));
+    card.append(toolbar, results); update();
     if (!d.projects.length) { card.append(el("div", "card-pad muted", "No projects yet.")); return; }
     const table = el("table", "table");
-    table.innerHTML = "<thead><tr><th>Project</th><th>Owner</th><th>Repository</th><th>Limits</th><th>TTL</th><th>Deploys</th></tr></thead>";
+    table.innerHTML = "<thead><tr><th>Select</th><th>Project</th><th>Owner</th><th>Repository</th><th>Limits</th><th>TTL</th><th>Deploys</th><th>Actions</th></tr></thead>";
     const tb = el("tbody");
     d.projects.forEach((p) => {
       const tr = el("tr", "click");
@@ -4205,7 +4234,14 @@
         "<td class='muted small'>" + esc(p.repo_full_name) + (p.is_private ? " <span class='badge'>Private</span>" : "") + "</td>" +
         "<td class='muted small mono'>" + esc(p.limits_memory) + " / " + esc(p.limits_cpus) + " CPU</td>" +
         "<td class='muted small'>" + p.ttl_hours + "h</td><td>" + p.deploys + "</td>";
-      tr.onclick = () => go("#/projects/" + p.slug);
+      const cell = el("td"); const check = el("input"); check.type = "checkbox";
+      check.setAttribute("aria-label", "Select " + p.name);
+      check.onchange = () => { if (check.checked) selected.add(p.slug); else selected.delete(p.slug); update(); };
+      cell.append(check); tr.prepend(cell);
+      const actions = el("td");
+      actions.append(K.btn("Open", {cls:"sm", href:"#/projects/"+p.slug}));
+      if (p.source_type === "upload") actions.append(K.btn("Upload new files", {cls:"sm", onClick:()=>openUploadModal(p)}));
+      tr.append(actions);
       tb.append(tr);
     });
     table.append(tb);

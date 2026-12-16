@@ -556,7 +556,7 @@ def all_projects():
         "FROM projects p LEFT JOIN users u ON u.id = p.owner_id ORDER BY p.updated_at DESC").fetchall()
     return jsonify(projects=[{
         "id": r["id"], "name": r["name"], "slug": r["slug"], "repo_full_name": r["repo_full_name"],
-        "framework": r["framework"], "is_paused": bool(r["is_paused"]), "is_private": bool(r["is_private"]),
+        "source_type": r["source_type"], "app_state": r["app_state"], "framework": r["framework"], "is_paused": bool(r["is_paused"]), "is_private": bool(r["is_private"]),
         "git_provider": r["git_provider"], "ttl_hours": r["ttl_hours"], "deploys": r["deploys"],
         "live": r["current_deployment_id"] is not None, "owner": r["owner_name"], "owner_email": r["owner_email"],
         "limits_memory": r["limits_memory"], "limits_cpus": r["limits_cpus"], "updated_at": r["updated_at"],
