@@ -98,3 +98,21 @@ def otp_email(cfg, code: str, minutes: int):
 <tr><td style="padding:0 32px 28px;font-size:13px;color:#6b7390;line-height:1.55">The code works for {minutes} minutes. If you did not try to create a {brand} account, you can ignore this email. Never share this code with anyone.</td></tr>
 </table></td></tr></table></body></html>"""
     return subject, text, html
+
+
+def license_code_email(cfg, code: str, minutes: int):
+    """Subject, plain text and HTML for the code that allows a new license key (kova.licenses)."""
+    brand = cfg.get("PLATFORM_NAME", "Codeskys")
+    subject = f"{code} is your code for a new license key"
+    note = (f"The code works for {minutes} minutes. If you did not ask for a new license key, ignore this email: "
+            "your license stays active and nothing changes. Never share this code with anyone.")
+    text = f"Your code to create a new license key is: {code}\n\n{note}\n\n{brand}\n"
+    html = f"""<!doctype html><html><body style="margin:0;background:#f4f6fb;font-family:Segoe UI,Arial,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 12px">
+<table role="presentation" width="440" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;border:1px solid #e3e7f1">
+<tr><td style="padding:28px 32px 8px;font-size:18px;font-weight:700;color:#10162f">{brand}</td></tr>
+<tr><td style="padding:0 32px;font-size:15px;color:#3b4263;line-height:1.55">Use this code to create a new license key:</td></tr>
+<tr><td align="center" style="padding:20px 32px"><div style="font-size:34px;letter-spacing:10px;font-weight:800;color:#10162f;background:#eef1ff;border-radius:10px;padding:14px 10px">{code}</div></td></tr>
+<tr><td style="padding:0 32px 28px;font-size:13px;color:#6b7390;line-height:1.55">{note}</td></tr>
+</table></td></tr></table></body></html>"""
+    return subject, text, html

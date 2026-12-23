@@ -1,11 +1,15 @@
-"""Project licenses: get a license key, verify it on the live website, recover a lost key.
+"""Project licenses: get a license key, verify it on the live website, replace a lost key.
+
+One person has one license key for all projects. The first key is issued after the live project is checked. A new key
+(for a lost one) needs the 4-digit code sent to the email address registered with the license server.
 
 Codeskys only passes the project's website address to the company's license server (the Hub), which checks the
 live website and decides everything. It works for a website on any host. Rules:
 
 * the shared secret (PORTAL_SECRET) stays on this server: it is never sent to a browser, logged or put in an error;
 * license keys are shown once and never stored, logged or written to the audit log here;
-* no Team Pass, employee ID or personal data is asked for;
+* no Team Pass, employee ID or personal data is asked for; the registered email address is used only to send the
+  code, and the browser sees it partly hidden. The code itself never reaches the browser or a log;
 * the license server's own messages are shown exactly as they are.
 Settings: HUB_URL and PORTAL_SECRET (or PORTAL_SECRET_FILE). Without them the page says licensing is not available.
 """
@@ -29,6 +33,7 @@ CALLS_PER_HOUR = 300            # per visitor address; a whole college can share
 HEALTH_SECONDS = 60
 UNAVAILABLE = "The license service is not available right now. Please try again in a few minutes."
 BUSY = "Many licenses are being checked right now. Please try again in a minute."
+ACTIONS = {"check": "check", "issue": "issue", "confirm": "confirm", "recover": "recover/start", "recover-finish": "recover/finish"}
 _slots = threading.BoundedSemaphore(8)      # slow websites can never use up all of Codeskys' request threads
 _health: dict = {}
 
@@ -103,17 +108,20 @@ def health():
 
 @bp.post("/api/license/<action>")
 def act(action):
-    if action not in ("check", "issue", "confirm", "recover"):
+    if action not in ACTIONS:
         return jsonify(error="Not found."), 404
-    url = str((request.get_json(silent=True) or {}).get("url") or "").strip()
+    sent = request.get_json(silent=True) or {}
+    url, code = str(sent.get("url") or "").strip(), str(sent.get("code") or "").strip()
     if not url or len(url) > 300:
         return jsonify(error="Enter the full address of your project, for example https://my-project.example.com"), 422
+    if action == "recover-finish" and not (len(code) == 4 and code.isdigit()):
+        return jsonify(error="Enter the 4-digit code from the email."), 422
     if rate_limit(get_db(), f"license:{request.remote_addr}", limit=CALLS_PER_HOUR, per_seconds=3600):
         return jsonify(error="Too many requests from your network. Please try again later."), 429
     if not _slots.acquire(blocking=False):
         return jsonify(error=BUSY, code="busy"), 503
     try:
-        status, data = _call("POST", f"/partner/{action}", {"url": url})
+        status, data = _call("POST", f"/partner/{ACTIONS[action]}", {"url": url, "code": code} if code else {"url": url})
     except HubProblem as exc:
         return _unavailable(exc)
     finally:
@@ -130,4 +138,18 @@ def act(action):
                        lines=[{"text": str(x.get("text")), "ok": bool(x.get("ok"))} for x in data.get("lines") or []])
     if action == "confirm":
         return jsonify(ok=bool(data.get("ok")), message=data.get("message"), license_id=data.get("license_id"))
-    return jsonify(license_key=data.get("license_key"), license_id=data.get("license_id"))
+    if action == "recover":
+        return _send_code(data)
+    return jsonify(license_key=data.get("license_key"), license_id=data.get("license_id"), existing=bool(data.get("existing")))
+
+
+def _send_code(data):
+    """Emails the code. The answer to the browser holds neither the code nor the full address."""
+    from . import mailer
+    app, minutes = current_app._get_current_object(), int(data.get("minutes") or 10)
+    subject, text, html = mailer.license_code_email(app.config, str(data["code"]), minutes)
+    try:
+        mailer.send_mail(app, data["email"], subject, text, html)
+    except (mailer.MailNotConfigured, mailer.MailFailed):
+        return jsonify(error="The email could not be sent right now. Please try again later.", code="mail"), 503
+    return jsonify(sent=True, hint=data.get("hint"), minutes=minutes)

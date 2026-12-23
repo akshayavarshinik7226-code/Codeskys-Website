@@ -40,6 +40,9 @@
 .lic-next { margin: 20px 0; padding: 0 0 0 20px; color: var(--ink-2); line-height: 1.7; }
 .lic-next code { font-family: var(--mono); font-size: 13px; background: var(--surface-3); border-radius: 5px; padding: 2px 6px; color: var(--ink); }
 .lic-next a { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
+.lic-acts { display: flex; gap: 10px; flex-wrap: wrap; }
+.lic-out .lic-form { margin-top: 16px; }
+.lic-form .lic-code { font-family: var(--mono); font-size: 20px; letter-spacing: .35em; }
 .lic .callout { align-items: flex-start; }
 .lic .callout b { display: block; color: var(--ink); }
 @media (max-width: 560px) {

@@ -34,8 +34,8 @@ class LicenseTests(AppTestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def act(self, action, url=URL, client=None):
-        return self.post(f"/api/license/{action}", {"url": url}, client=client)
+    def act(self, action, url=URL, client=None, **more):
+        return self.post(f"/api/license/{action}", {"url": url, **more}, client=client)
 
     def test_page_opens_without_an_account_and_reveals_nothing(self):
         r = self.client.get("/license")
@@ -46,14 +46,15 @@ class LicenseTests(AppTestCase):
             self.assertNotIn(hidden, html)
         self.assertIn('href="/license"', self.client.get("/").get_data(as_text=True))
 
-    def test_check_issue_confirm_recover(self):
+    def test_check_issue_confirm(self):
         lines = [{"text": t, "ok": True} for t in ("Project detected", "Team pass fetched successfully", "Server connection active", "Project verified")]
-        m = self.hub(Reply({"ok": True, "lines": lines}), Reply({"license_key": KEY, "license_id": "LIC-1"}),
-                     Reply({"ok": True, "message": "License active", "license_id": "LIC-1"}), Reply({"license_key": KEY, "license_id": "LIC-2"}))
+        m = self.hub(Reply({"ok": True, "lines": lines}), Reply({"license_key": KEY, "license_id": "LIC-1", "existing": False}),
+                     Reply({"ok": True, "message": "License active", "license_id": "LIC-1"}), Reply({"license_id": "LIC-2", "existing": True}))
         self.assertEqual(self.act("check").get_json()["lines"], lines)
         self.assertEqual(self.act("issue").get_json()["license_key"], KEY)
         self.assertEqual(self.act("confirm").get_json()["message"], "License active")
-        self.assertEqual(self.act("recover").get_json()["license_id"], "LIC-2")
+        again = self.act("issue").get_json()                    # second project: the person already has a key
+        self.assertEqual((again["existing"], again["license_key"]), (True, None))
         call = m.call_args_list[0]
         self.assertEqual(call.args, ("POST", "https://hub.example.com/partner/check"))
         self.assertEqual(call.kwargs["headers"], {"x-portal-secret": SECRET, "x-client-ip": "127.0.0.1"})
@@ -69,6 +70,32 @@ class LicenseTests(AppTestCase):
         conn.close()
         self.assertNotIn(KEY, dump)
         self.assertIn("license.issue", dump)
+
+    def test_lost_key_needs_the_emailed_code(self):
+        m = self.hub(Reply({"email": "priya@example.com", "code": "4821", "hint": "pr***@example.com", "minutes": 10}), Reply({"license_key": KEY}))
+        r = self.act("recover")
+        self.assertEqual(r.get_json(), {"sent": True, "hint": "pr***@example.com", "minutes": 10})
+        self.assertNotIn("4821", r.get_data(as_text=True))
+        mail = self.app.config["MAIL_OUTBOX"][-1]
+        self.assertEqual(mail["to"], "priya@example.com")
+        self.assertIn("4821", mail["text"])
+        for bad in ("", "482", "48210", "abcd"):
+            self.assertEqual(self.act("recover-finish", code=bad).status_code, 422)
+        self.assertEqual(self.act("recover-finish", code="4821").get_json()["license_key"], KEY)
+        self.assertEqual(m.call_args_list[1].args[1], "https://hub.example.com/partner/recover/finish")
+        self.assertEqual(m.call_args_list[1].kwargs["json"], {"url": URL, "code": "4821"})
+        conn = connect(self.app.config["DATABASE"])
+        dump = "\n".join(conn.iterdump())
+        conn.close()
+        for hidden in ("4821", "priya@example.com", KEY):
+            self.assertNotIn(hidden, dump)
+
+    def test_email_problem_is_reported_without_the_code(self):
+        self.hub(Reply({"email": "priya@example.com", "code": "4821", "hint": "pr***@example.com", "minutes": 10}))
+        with mock.patch("kova.mailer.send_mail", side_effect=__import__("kova.mailer").mailer.MailFailed("x")):
+            r = self.act("recover")
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn("4821", r.get_data(as_text=True))
 
     def test_messages_of_the_license_server_are_shown_exactly(self):
         for status, code, text in ((403, "invalid_key", "Project validation incomplete"), (403, "unknown_source", "Server authentication failed"),

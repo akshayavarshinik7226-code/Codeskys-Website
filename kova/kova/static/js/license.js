@@ -1,9 +1,9 @@
-/* Project license: get a key, verify it, recover it (kova/licenses.py). Used by the public page /license and by the
+/* Project license: get a key, verify it, replace a lost one (kova/licenses.py). Used by the public page /license and by the
    License page of a project (#/projects/<slug>/license). The key is shown once and is never stored in the browser. */
 (function () {
   "use strict";
   const svg = window.Icons.svg;
-  const VIEWS = [["get", "Get a license"], ["verify", "Verify"], ["recover", "Recover key"]];
+  const VIEWS = [["get", "Get a license"], ["verify", "Verify"], ["recover", "Lost key"]];
   const LINES = ["Project detected", "Team pass fetched successfully", "Server connection active", "Project verified"];
   const wait = (ms) => new Promise((r) => setTimeout(r, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms));
   function h(tag, props, ...kids) {
@@ -26,9 +26,9 @@
       const out = h("div", { class: "lic-out", "aria-live": "polite" });
       const input = h("input", { class: "input", id, type: "text", inputmode: "url", autocomplete: "url", autocapitalize: "off", spellcheck: "false", placeholder: "https://my-project.example.com", maxlength: 300 });
       input.value = url;
-      const text = { get: ["Enter the address of your live project. We check the running project and its server connection, then issue your license key.", "Get license"],
+      const text = { get: ["Enter the address of your live project. We check the running project and its server connection, then issue your license key. One key works for all your projects, once each project is verified.", "Get license"],
         verify: ["After you add the key to your project configuration and deploy again, verify that your live project carries it.", "Verify"],
-        recover: ["Lost your key? Enter the address of your live project to receive a new one. The old key stops working.", "Recover key"] }[view];
+        recover: ["Enter the address of your live project. We send a 4-digit code to your registered email address, and the code creates a new key. Your running projects stay licensed.", "Send code"] }[view];
       const button = h("button", { class: "btn accent lg", type: "submit" }, text[1]);
       const form = h("form", { class: "lic-form", novalidate: true }, h("div", { class: "field" }, h("label", { for: id }, "Project URL"), input), button);
       form.addEventListener("submit", async (e) => {
@@ -36,7 +36,7 @@
         if (busy) return;
         url = input.value.trim();
         if (!url) { out.replaceChildren(callout("bad", "alert", "Enter the address of your live project first.")); input.focus(); return; }
-        busy = true; button.disabled = input.disabled = true; button.textContent = view === "get" ? "Checking…" : view === "verify" ? "Verifying…" : "Recovering…";
+        busy = true; button.disabled = input.disabled = true; button.textContent = view === "get" ? "Checking…" : view === "verify" ? "Verifying…" : "Sending…";
         try { await { get, verify, recover }[view](out); }
         catch (err) { out.append(callout("bad", "alert", err.message)); }
         finally { busy = false; button.disabled = input.disabled = false; button.textContent = text[1]; }
@@ -65,24 +65,47 @@
             "Your live project has not contacted its server recently. Start it again and retry.", ""][step] || ""));
         return;
       }
-      showKey(out, await window.Api.post("/api/license/issue", { url }));
+      const k = await window.Api.post("/api/license/issue", { url });
+      if (!k.existing) return showKey(out, k);
+      const lost = h("button", { class: "btn", type: "button", onclick: () => open("recover") }, "I lost my key");
+      out.append(callout("live", "check", "This project is ready for your license key", "You already have a key. The same key works for all your projects."), steps(false),
+        h("div", { class: "lic-acts" }, h("button", { class: "btn accent", type: "button", onclick: () => open("verify") }, "I have added the key, open Verify"), lost));
     }
-    async function recover(out) { out.replaceChildren(); showKey(out, await window.Api.post("/api/license/recover", { url })); }
+    async function recover(out) {
+      out.replaceChildren();
+      const d = await window.Api.post("/api/license/recover", { url });
+      const code = h("input", { class: "input lic-code", id: "lic-code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: 4, placeholder: "0000" });
+      const go = h("button", { class: "btn accent lg", type: "submit" }, "Create new key"), msg = h("div", { class: "lic-out", "aria-live": "polite" });
+      const form = h("form", { class: "lic-form", novalidate: true }, h("div", { class: "field" }, h("label", { for: "lic-code" }, "4-digit code"), code), go);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (go.disabled) return;
+        go.disabled = true; msg.replaceChildren();
+        try { const k = await window.Api.post("/api/license/recover-finish", { url, code: code.value.trim() }); out.replaceChildren(); showKey(out, k); }
+        catch (err) { msg.replaceChildren(callout("bad", "alert", err.message)); code.select(); }
+        finally { go.disabled = false; }
+      });
+      out.append(callout("info", "info", "Code sent to " + d.hint, "It works for " + d.minutes + " minutes. Check the spam folder too."), form, msg);
+      setTimeout(() => code.focus(), 0);
+    }
     async function verify(out) {
       out.replaceChildren();
       const d = await window.Api.post("/api/license/confirm", { url });
       out.append(callout("live", "check", d.message || "License active", "License ID " + (d.license_id || "") + ". Restart your project to see it at once; otherwise it appears within about 3 hours."));
+    }
+    function steps(fresh) {
+      const env = h("li", {}, (fresh ? "Add it" : "Add your key") + " to your project configuration as ", h("code", {}, "PROJECT_LICENSE_KEY"));
+      if (opts.envHref) env.append(" in ", h("a", { href: opts.envHref }, "Environment variables"));
+      env.append(".");
+      return h("ol", { class: "lic-next" }, fresh ? h("li", {}, "Copy the key and keep it safe. Use it for all your projects.") : null, env, h("li", {}, "Deploy the project again."), h("li", {}, "Open Verify and confirm the license."));
     }
     function showKey(out, d) {
       const copy = h("button", { class: "btn", type: "button", onclick: async () => {
         try { await navigator.clipboard.writeText(d.license_key); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy key"; }, 2000); }
         catch (_) { copy.textContent = "Select the key and copy it"; }
       } }, "Copy key");
-      const env = h("li", {}, "Add it to your project configuration as ", h("code", {}, "PROJECT_LICENSE_KEY"));
-      if (opts.envHref) env.append(" in ", h("a", { href: opts.envHref }, "Environment variables"));
-      env.append(".");
       out.append(h("div", { class: "lic-key" }, h("span", {}, "Your license key. Copy it now: it is shown only once."), h("div", {}, h("code", {}, d.license_key), copy)),
-        h("ol", { class: "lic-next" }, h("li", {}, "Copy the key."), env, h("li", {}, "Deploy the project again."), h("li", {}, "Open Verify and confirm the license.")),
+        steps(true),
         h("button", { class: "btn accent", type: "button", onclick: () => open("verify") }, "I have added the key, open Verify"));
     }
 
@@ -102,7 +125,7 @@
   K.route("projects/:slug/license", (a) => K.projectShell(a.slug, "license", async (p, body) => {
     const live = p.production && p.production.status === "ready" && !p.production.is_simulated && p.live_url;
     const address = !live ? "" : p.primary_domain ? "https://" + p.primary_domain : new URL(p.live_url, location.origin).href;
-    body.append(K.el("div", "", "<h2 style='margin:0 0 6px'>Project license</h2><p class='muted' style='margin:0;max-width:62ch'>Get, verify or recover the license of this project. " +
+    body.append(K.el("div", "", "<h2 style='margin:0 0 6px'>Project license</h2><p class='muted' style='margin:0;max-width:62ch'>Get or verify the license of this project, or replace a lost key. " +
       (address ? "The address below is this project's live link; you can also enter another one." : "Deploy the project first, or enter the address where it is live.") + "</p>"));
     const host = K.el("div"); body.append(host);
     mount(host, { url: address, envHref: "#/projects/" + p.slug + "/env" });
