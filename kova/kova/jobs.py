@@ -231,6 +231,9 @@ def sweep(conn, app_config):
     from .pipelines import sweep as pipelines_sweep
     pipelines_sweep(conn, app_config)
 
+    from .licenses import sync_plans
+    sync_plans(conn, app_config)
+
     from .uploads import sweep_files       # lazy: uploads imports engine
     sweep_files(conn, app_config)
 

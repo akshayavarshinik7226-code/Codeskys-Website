@@ -53,7 +53,9 @@
   registerTab.addEventListener("click", () => setMode("register"));
   document.getElementById("switch-register").addEventListener("click", () => setMode("register"));
 
-  Api.init().then(({ user }) => { if (user) window.location.assign("/"); }).catch(() => {});
+  // After signing in: the dashboard, or back to the license page when the person came from there (no other address is accepted)
+  const AFTER = new URLSearchParams(location.search).get("next") === "/license" ? "/license" : "/";
+  Api.init().then(({ user }) => { if (user) window.location.assign(AFTER); }).catch(() => {});
 
   // ---- Step 1: Log In, or send the sign-up details and get a code by email
   form.addEventListener("submit", async (e) => {
@@ -89,7 +91,7 @@
           return;
         }
       }
-      window.location.assign("/");
+      window.location.assign(AFTER);
     } catch (err) {
       error.textContent = err.message;
       button.disabled = false;
@@ -101,7 +103,7 @@
     e.preventDefault();
     const btn = document.getElementById("mfa-btn"), out = document.getElementById("mfa-error");
     btn.disabled = true; out.textContent = "";
-    try { await Api.post("/api/auth/login/mfa", { code: document.getElementById("mfa-code").value.trim() }); window.location.assign("/"); }
+    try { await Api.post("/api/auth/login/mfa", { code: document.getElementById("mfa-code").value.trim() }); window.location.assign(AFTER); }
     catch (err) {
       out.textContent = err.message; btn.disabled = false;
       if (err.status === 401) setTimeout(() => window.location.reload(), 1500);   // timed out: start again
@@ -156,7 +158,7 @@
     verifyBtn.innerHTML = '<span class="spinner"></span> Checking\u2026';
     try {
       await Api.post("/api/auth/register/verify", { email: pendingEmail, code: otp.value });
-      window.location.assign("/");
+      window.location.assign(AFTER);
     } catch (err) {
       verifyError.textContent = err.message;
       verifyBtn.disabled = false;

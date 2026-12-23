@@ -1,0 +1,64 @@
+/* Project license: the public page (/license) and the License page of a project. */
+.lic-page { overflow: auto; min-height: 100vh; }
+.lic-top { display: flex; align-items: center; justify-content: space-between; max-width: 1040px; margin: 0 auto; padding: 18px 24px; }
+.lic-top .brand { padding: 0; }
+.lic-top .brand-mark img { width: 100%; height: 100%; object-fit: contain; }
+.lic-main { max-width: 680px; margin: 0 auto; padding: 40px 24px 80px; }
+.lic-main h1 { font-size: 32px; letter-spacing: -.025em; margin: 0 0 10px; text-wrap: balance; }
+.lic-lead { color: var(--ink-2); margin: 0 0 28px; max-width: 58ch; line-height: 1.6; }
+
+.lic { max-width: 680px; }
+.lic-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.lic-tabs button { position: relative; background: none; border: 0; color: var(--muted); font: inherit; font-weight: 550; padding: 11px 12px 13px; white-space: nowrap; cursor: pointer; border-radius: 8px 8px 0 0; }
+.lic-tabs button:hover { color: var(--ink); }
+.lic-tabs button[aria-selected="true"] { color: var(--ink); }
+.lic-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; background: var(--accent-2); }
+.lic-tabs button:focus-visible, .lic a:focus-visible { outline: none; box-shadow: var(--ring); }
+.lic-body { padding: 22px; }
+.lic-body > p { margin: 0 0 18px; color: var(--ink-2); line-height: 1.6; }
+.lic-form { display: flex; gap: 10px; align-items: flex-end; }
+.lic-form .field { flex: 1; min-width: 0; margin: 0; }
+.lic-form .input { height: 42px; font-size: 15px; }
+.lic-out { margin-top: 20px; }
+.lic-out:empty { display: none; }
+.lic-lines { list-style: none; margin: 0 0 18px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.lic-lines li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; color: var(--muted); }
+.lic-lines li + li { border-top: 1px solid var(--line); }
+.lic-lines li.ok, .lic-lines li.bad { color: var(--ink); }
+.lic-lines .i { width: 18px; height: 18px; flex: none; }
+.lic-lines .ok .i { color: var(--live); }
+.lic-lines .bad .i { color: var(--bad); }
+.lic-lines .dot { width: 18px; height: 18px; flex: none; display: grid; place-items: center; }
+.lic-lines .dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.lic-lines .run .dot::before { width: 14px; height: 14px; background: none; border: 2px solid var(--line-2); border-top-color: var(--accent-2); animation: lic-turn .8s linear infinite; }
+@keyframes lic-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .lic-lines .run .dot::before { animation: none; } }
+.lic-key { border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: 12px; padding: 18px; }
+.lic-key span { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
+.lic-key div { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.lic-key code { font-family: var(--mono); font-size: clamp(18px, 4.6vw, 25px); letter-spacing: .04em; color: var(--ink); user-select: all; }
+.lic-next { margin: 20px 0; padding: 0 0 0 20px; color: var(--ink-2); line-height: 1.7; }
+.lic-next code { font-family: var(--mono); font-size: 13px; background: var(--surface-3); border-radius: 5px; padding: 2px 6px; color: var(--ink); }
+.lic-next a { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
+.lic-acts { display: flex; gap: 10px; flex-wrap: wrap; }
+.lic-out .lic-form { margin-top: 16px; }
+.lic-form .lic-code { font-family: var(--mono); font-size: 20px; letter-spacing: .35em; }
+.lic .callout { align-items: flex-start; }
+.lic .callout b { display: block; color: var(--ink); }
+.lic-login { padding: 26px 22px; }
+.lic-login h2 { margin: 0 0 6px; font-size: 19px; }
+.lic-login p { margin: 0 0 18px; color: var(--ink-2); line-height: 1.6; }
+.lic-mine { max-width: 680px; margin-bottom: 16px; padding: 18px 22px; }
+.lic-mine header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.lic-mine header span { color: var(--muted); font-size: 13px; }
+.lic-mine p { margin: 6px 0 0; color: var(--ink-2); line-height: 1.6; }
+.lic-mine ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.lic-mine li { border-top: 1px solid var(--line); padding: 10px 0; display: flex; justify-content: space-between; gap: 4px 14px; flex-wrap: wrap; }
+.lic-mine li:last-child { padding-bottom: 0; }
+.lic-mine li span { color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .lic-main { padding: 20px 16px 60px; }
+  .lic-form { flex-direction: column; align-items: stretch; }
+  .lic-form .btn { justify-content: center; }
+  .lic-body { padding: 18px 16px; }
+}

@@ -1,4 +1,4 @@
-from flask import Blueprint, current_app, redirect, render_template, url_for
+from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
 from .auth import current_user
 
@@ -19,7 +19,7 @@ def home():
 @bp.get("/login")
 def login_page():
     if current_user() is not None:
-        return redirect(url_for("pages.home"))
+        return redirect(url_for("licenses.page") if request.args.get("next") == "/license" else url_for("pages.home"))
     return render_template("login.html", **_ctx())
 
 
