@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="Get, verify or recover the license of your project. Works for a project on any hosting platform.">
+  <title>Project license · {{ platform_name }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='images/favicon.ico') }}" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='images/favicon-32.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/apple-touch-icon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/fonts.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/license.css') }}">
+</head>
+<body class="lic-page">
+<header class="lic-top">
+  <a class="brand" href="/"><span class="brand-mark"><img src="{{ url_for('static', filename='images/codeskys-mark.png') }}" alt=""></span><span>{{ platform_name }}</span></a>
+  <a class="btn" href="{{ '/' if signed_in else url_for('pages.login_page') }}">{{ 'Open dashboard' if signed_in else 'Log in' }}</a>
+</header>
+<main class="lic-main">
+  <h1>Project license</h1>
+  <p class="lic-lead">A license confirms that a project was completed by its team member and is approved for publishing. Your project can be hosted on any platform.</p>
+  <div id="license"></div>
+</main>
+<script src="{{ url_for('static', filename='js/api.js') }}"></script>
+<script src="{{ url_for('static', filename='js/icons.js') }}"></script>
+<script src="{{ url_for('static', filename='js/license.js') }}"></script>
+</body>
+</html>

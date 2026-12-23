@@ -1333,7 +1333,7 @@
   // ---------------------------------------------------------------- PROJECT DETAIL (tabs)
   const PROJECT_TABS = [["", "Overview"], ["deployments", "Deployments"], ["domains", "Domains"], ["env", "Environment"], ["activity", "Activity"], ["settings", "Settings"]];
   const PROJECT_NAV = [
-    { group: "Workspace", items: [["", "Project overview"], ["reviews", "Reviews"], ["results", "Results"], ["settings", "Project configuration"]] },
+    { group: "Workspace", items: [["", "Project overview"], ["reviews", "Reviews"], ["results", "Results"], ["license", "License"], ["settings", "Project configuration"]] },
     { group: "Build & delivery", items: [["deployments", "Deployments"], ["pipelines", "Pipelines"], ["previews", "Deploy previews"], ["agents", "Build runners"], ["devops", "DevOps"]] },
     { group: "Infrastructure", items: [["compute", "Cloud compute"], ["database", "Database"], ["storage", "Data & storage"], ["functions", "Functions"]] },
     { group: "Security & network", items: [["identity", "Identity & analytics"], ["security", "Web security"], ["env", "Environment variables"], ["domains", "Domain management"], ["edge", "Edge network"]] },

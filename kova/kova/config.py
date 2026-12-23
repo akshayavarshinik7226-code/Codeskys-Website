@@ -129,6 +129,10 @@ def build_config() -> dict:
         # be excluded from Docker/Coolify default-address-pools.
         "RUNTIME_SUBNET_POOL": os.environ.get("CODESKYS_RUNTIME_SUBNET_POOL", "10.213.0.0/16").strip(),
         "WEBSITE_INSTANCE": os.environ.get("CODESKYS_WEBSITE_INSTANCE", "default").strip().lower(),
+        # Project licenses (kova/licenses.py): the company's license server and the secret shared with it.
+        # Server side only. Empty = the License page says licensing is not available.
+        "HUB_URL": os.environ.get("HUB_URL", "").strip().rstrip("/"),
+        "PORTAL_SECRET": _file_or_env("PORTAL_SECRET"),
         # Git provider OAuth. Secrets stay server-side and are never sent to the browser.
         "GITHUB_CLIENT_ID": os.environ.get("GITHUB_CLIENT_ID", "").strip(),
         "GITHUB_CLIENT_SECRET": _file_or_env("GITHUB_CLIENT_SECRET"),
