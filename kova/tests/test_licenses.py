@@ -1,6 +1,7 @@
 """Project licenses: the page, the proxy to the license server, and that secrets and keys never leak."""
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import requests
@@ -8,6 +9,7 @@ import requests
 from .base import ADMIN, STUDENT, AppTestCase
 from kova import licenses
 from kova.db import connect
+from kova.plans import paid_until
 
 SECRET, KEY = "portal-secret-for-tests-0123", "ABCD-EFGH-JKLM-NPQR"
 URL = "https://my-project.example.com"
@@ -28,6 +30,18 @@ class LicenseTests(AppTestCase):
         super().setUp()
         self.app.config.update(HUB_URL="https://hub.example.com", PORTAL_SECRET=SECRET)
         licenses._health.clear()
+        licenses._sync["at"] = 0.0
+        self.login(STUDENT[0], STUDENT[2])
+        self.account = {"id": str(self.student_id), "email": STUDENT[0], "plan_until": 0}
+
+    def db(self, sql, *args):
+        conn = connect(self.app.config["DATABASE"])
+        try:
+            rows = conn.execute(sql, args).fetchall()
+            conn.commit()
+            return rows
+        finally:
+            conn.close()
 
     def hub(self, *replies):
         p = mock.patch.object(licenses.requests, "request", side_effect=list(replies))
@@ -38,28 +52,33 @@ class LicenseTests(AppTestCase):
         return self.post(f"/api/license/{action}", {"url": url, **more}, client=client)
 
     def test_page_opens_without_an_account_and_reveals_nothing(self):
-        r = self.client.get("/license")
+        visitor = self.app.test_client()
+        r = visitor.get("/license")
         self.assertEqual(r.status_code, 200)
+        self.assertIn('href="/login?next=/license"', r.get_data(as_text=True))
+        self.assertNotIn('<div id="license">', r.get_data(as_text=True))
+        self.assertIn('<div id="license">', self.client.get("/license").get_data(as_text=True))
         html = r.get_data(as_text=True)
         self.assertIn("Project license", html)
         for hidden in (SECRET, "hub.example.com", "PORTAL", "Hub"):
             self.assertNotIn(hidden, html)
-        self.assertIn('href="/license"', self.client.get("/").get_data(as_text=True))
+        self.assertIn('href="/license"', visitor.get("/").get_data(as_text=True))
 
     def test_check_issue_confirm(self):
         lines = [{"text": t, "ok": True} for t in ("Project detected", "Team pass fetched successfully", "Server connection active", "Project verified")]
         m = self.hub(Reply({"ok": True, "lines": lines}), Reply({"license_key": KEY, "license_id": "LIC-1", "existing": False}),
-                     Reply({"ok": True, "message": "License active", "license_id": "LIC-1"}), Reply({"license_id": "LIC-2", "existing": True}))
+                     Reply({"ok": True, "message": "License active", "license_id": "LIC-1", "until": 1893456000}), Reply({"license_id": "LIC-2", "existing": True}))
         self.assertEqual(self.act("check").get_json()["lines"], lines)
         self.assertEqual(self.act("issue").get_json()["license_key"], KEY)
-        self.assertEqual(self.act("confirm").get_json()["message"], "License active")
+        done = self.act("confirm").get_json()
+        self.assertEqual((done["message"], done["until"][:10]), ("License active", "2030-01-01"))
         again = self.act("issue").get_json()                    # second project: the person already has a key
         self.assertEqual((again["existing"], again["license_key"]), (True, None))
         call = m.call_args_list[0]
         self.assertEqual(call.args, ("POST", "https://hub.example.com/partner/check"))
         self.assertEqual(call.kwargs["headers"], {"x-portal-secret": SECRET, "x-client-ip": "127.0.0.1"})
         self.assertFalse(call.kwargs["allow_redirects"])       # the secret never follows a redirect to another address
-        self.assertEqual(call.kwargs["json"], {"url": URL})
+        self.assertEqual(call.kwargs["json"], {"url": URL, "account": self.account})
 
     def test_keys_are_never_stored(self):
         self.hub(Reply({"license_key": KEY, "license_id": "LIC-1"}))
@@ -72,26 +91,26 @@ class LicenseTests(AppTestCase):
         self.assertIn("license.issue", dump)
 
     def test_lost_key_needs_the_emailed_code(self):
-        m = self.hub(Reply({"email": "priya@example.com", "code": "4821", "hint": "pr***@example.com", "minutes": 10}), Reply({"license_key": KEY}))
+        m = self.hub(Reply({"code": "4821", "minutes": 10}), Reply({"license_key": KEY}))
         r = self.act("recover")
-        self.assertEqual(r.get_json(), {"sent": True, "hint": "pr***@example.com", "minutes": 10})
+        self.assertEqual(r.get_json(), {"sent": True, "email": STUDENT[0], "minutes": 10})
         self.assertNotIn("4821", r.get_data(as_text=True))
         mail = self.app.config["MAIL_OUTBOX"][-1]
-        self.assertEqual(mail["to"], "priya@example.com")
+        self.assertEqual(mail["to"], STUDENT[0])          # always the signed-in account, whatever the license server says
         self.assertIn("4821", mail["text"])
         for bad in ("", "482", "48210", "abcd"):
             self.assertEqual(self.act("recover-finish", code=bad).status_code, 422)
         self.assertEqual(self.act("recover-finish", code="4821").get_json()["license_key"], KEY)
         self.assertEqual(m.call_args_list[1].args[1], "https://hub.example.com/partner/recover/finish")
-        self.assertEqual(m.call_args_list[1].kwargs["json"], {"url": URL, "code": "4821"})
+        self.assertEqual(m.call_args_list[1].kwargs["json"], {"url": URL, "code": "4821", "account": self.account})
         conn = connect(self.app.config["DATABASE"])
         dump = "\n".join(conn.iterdump())
         conn.close()
-        for hidden in ("4821", "priya@example.com", KEY):
+        for hidden in ("4821", KEY):
             self.assertNotIn(hidden, dump)
 
     def test_email_problem_is_reported_without_the_code(self):
-        self.hub(Reply({"email": "priya@example.com", "code": "4821", "hint": "pr***@example.com", "minutes": 10}))
+        self.hub(Reply({"code": "4821", "minutes": 10}))
         with mock.patch("kova.mailer.send_mail", side_effect=__import__("kova.mailer").mailer.MailFailed("x")):
             r = self.act("recover")
         self.assertEqual(r.status_code, 503)
@@ -136,6 +155,9 @@ class LicenseTests(AppTestCase):
         self.assertEqual(self.act("check", "x" * 301).status_code, 422)
         self.assertEqual(self.act("delete").status_code, 404)
         self.assertEqual(self.client.post("/api/license/check", json={"url": URL}).status_code, 403)     # no CSRF token
+        for action in licenses.ACTIONS:
+            self.assertEqual(self.act(action, client=self.app.test_client()).status_code, 401)
+        self.assertEqual(self.app.test_client().get("/api/license/account").status_code, 401)
         m.assert_not_called()
 
     def test_rate_limit_and_busy(self):
@@ -161,3 +183,77 @@ class LicenseTests(AppTestCase):
         conn.close()
         self.assertEqual((row["actor_id"], row["target"], row["detail"]), (self.student_id, URL, "inactive"))
         self.assertNotIn("key", json.dumps(dict(row)))
+
+    # ------------------------------------------------------------ the license follows the plan
+    def paid(self, days):
+        until = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat(timespec="seconds")
+        self.db("UPDATE users SET hosting_until = ? WHERE id = ?", until, self.student_id)
+        return until
+
+    def test_plan_end_date(self):
+        user = lambda: self.db("SELECT * FROM users WHERE id = ?", self.student_id)[0]  # noqa: E731
+        self.assertEqual(paid_until(user()), (0, ""))                          # free
+        until = self.paid(30)
+        end = datetime.fromisoformat(until).timestamp()
+        self.assertEqual(paid_until(user()), (int(end + 86400), until))        # paid hosting, with its 24-hour grace
+        self.paid(-2)
+        self.assertEqual(paid_until(user()), (0, ""))                          # ended
+        self.db("UPDATE users SET hosting_until = '2126-01-01T00:00:00+00:00' WHERE id = ?", self.student_id)
+        self.assertGreater(paid_until(user())[0], 4e9)                         # lifetime
+        self.assertEqual(paid_until(user())[1], "")
+        self.db("UPDATE users SET hosting_until = NULL, plan = 'pro', plan_expires_at = NULL WHERE id = ?", self.student_id)
+        self.assertGreater(paid_until(user())[0], 4e9)                         # set by an administrator without an end date
+        self.assertGreater(paid_until(self.db("SELECT * FROM users WHERE id = ?", self.admin_id)[0])[0], 4e9)
+
+    def test_account_panel(self):
+        self.hub(Reply({"linked": False}))
+        self.assertEqual(self.client.get("/api/license/account").get_json(), {"linked": False, "plan": False})
+        until = self.paid(30)
+        sent = int(datetime.fromisoformat(until).timestamp()) + 86400
+        p = {"license_id": "LIC-1", "url": URL, "project": "P", "status": "active"}
+        m = self.hub(Reply({"linked": True, "active": True, "until": sent, "project_limit": 5, "projects": [{**p, "secret": "x"}]}))
+        self.assertEqual(self.client.get("/api/license/account").get_json(),
+                         {"linked": True, "plan": True, "active": True, "until": until, "project_limit": 5, "projects": [p]})
+        self.assertEqual(m.call_args.kwargs["json"], {"account": {**self.account, "plan_until": sent}})
+
+    def sync(self, *replies):
+        m = self.hub(*replies)
+        conn = connect(self.app.config["DATABASE"])
+        try:
+            return licenses.sync_plans(conn, dict(self.app.config), force=True), m
+        finally:
+            conn.close()
+
+    def test_plan_changes_are_sent_for_license_holders_only(self):
+        self.assertEqual(self.sync()[0], 0)                                    # nobody holds a license yet
+        self.hub(Reply({"ok": True, "message": "License active", "license_id": "LIC-1", "until": 1}))
+        self.act("confirm")
+        self.assertEqual(self.sync()[0], 0)                                    # nothing changed since
+        self.paid(30)
+        self.assertEqual(self.sync(requests.ConnectionError())[0], 0)          # not reached: tried again next time
+        n, m = self.sync(Reply({"updated": 1}))
+        row = m.call_args.kwargs["json"]["accounts"][0]
+        self.assertEqual((n, m.call_args.args[1], row["id"]), (1, "https://hub.example.com/partner/plans", str(self.student_id)))
+        self.assertGreater(row["plan_until"], 1e9)
+        self.assertEqual(self.sync()[0], 0)
+        self.db("UPDATE users SET email = 'new@example.test' WHERE id = ?", self.student_id)
+        self.assertEqual(self.sync(Reply({"updated": 1}))[1].call_args.kwargs["json"]["accounts"][0]["email"], "new@example.test")
+
+    def test_a_plan_that_ended_is_remembered_for_the_renewal(self):
+        self.hub(Reply({"error": {"code": "inactive", "message": "Your license is no longer active"}}, 403))
+        self.act("confirm")
+        self.paid(30)
+        self.assertEqual(self.sync(Reply({"updated": 1}))[0], 1)
+
+    def test_the_job_worker_sends_plan_changes(self):
+        from kova.jobs import sweep
+        with mock.patch("kova.licenses.sync_plans") as m:
+            conn = connect(self.app.config["DATABASE"])
+            sweep(conn, dict(self.app.config))
+            conn.close()
+        m.assert_called_once()
+
+    def test_login_returns_only_to_the_license_page(self):
+        self.assertEqual(self.client.get("/login?next=/license").headers["Location"], "/license")
+        for bad in ("https://evil.example", "//evil.example", "/admin"):
+            self.assertEqual(self.client.get("/login?next=" + bad).headers["Location"], "/")

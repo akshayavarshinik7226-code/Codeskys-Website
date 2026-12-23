@@ -73,6 +73,24 @@ def is_paid(db, user) -> bool:
     return bool(hosting_active(db, user)) or plan_active(user)
 
 
+def paid_until(user):
+    """(until, shown): when everything paid stops counting, as epoch seconds (0 = no paid plan), and the plan's own end
+    date for display ("" = no end). Works from the user row alone, so many accounts can be checked at once."""
+    from .engine import HOSTING_GRACE
+    if user is None:
+        return 0, ""
+    ends = []
+    if _col(user, "hosting_until"):
+        end = datetime.fromisoformat(user["hosting_until"])
+        ends.append(((end + HOSTING_GRACE).timestamp(), "" if is_lifetime(user) else user["hosting_until"]))
+    if is_admin(user) or (user["plan"] != FREE and not _col(user, "plan_expires_at")):
+        ends.append((datetime(9999, 1, 1, tzinfo=timezone.utc).timestamp(), ""))
+    elif user["plan"] != FREE:
+        ends.append((datetime.fromisoformat(user["plan_expires_at"]).timestamp(), user["plan_expires_at"]))
+    until, shown = max(ends, default=(0, ""))
+    return (int(until), shown) if until > datetime.now(timezone.utc).timestamp() else (0, "")
+
+
 def is_lifetime(user) -> bool:
     end = _col(user, "hosting_until")
     return bool(end) and int(end[:4]) >= LIFETIME_YEAR

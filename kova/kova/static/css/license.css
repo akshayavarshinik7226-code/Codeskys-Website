@@ -45,6 +45,17 @@
 .lic-form .lic-code { font-family: var(--mono); font-size: 20px; letter-spacing: .35em; }
 .lic .callout { align-items: flex-start; }
 .lic .callout b { display: block; color: var(--ink); }
+.lic-login { padding: 26px 22px; }
+.lic-login h2 { margin: 0 0 6px; font-size: 19px; }
+.lic-login p { margin: 0 0 18px; color: var(--ink-2); line-height: 1.6; }
+.lic-mine { max-width: 680px; margin-bottom: 16px; padding: 18px 22px; }
+.lic-mine header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.lic-mine header span { color: var(--muted); font-size: 13px; }
+.lic-mine p { margin: 6px 0 0; color: var(--ink-2); line-height: 1.6; }
+.lic-mine ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.lic-mine li { border-top: 1px solid var(--line); padding: 10px 0; display: flex; justify-content: space-between; gap: 4px 14px; flex-wrap: wrap; }
+.lic-mine li:last-child { padding-bottom: 0; }
+.lic-mine li span { color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   .lic-main { padding: 20px 16px 60px; }
   .lic-form { flex-direction: column; align-items: stretch; }

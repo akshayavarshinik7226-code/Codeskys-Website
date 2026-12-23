@@ -16,12 +16,16 @@
 <body class="lic-page">
 <header class="lic-top">
   <a class="brand" href="/"><span class="brand-mark"><img src="{{ url_for('static', filename='images/codeskys-mark.png') }}" alt=""></span><span>{{ platform_name }}</span></a>
-  <a class="btn" href="{{ '/' if signed_in else url_for('pages.login_page') }}">{{ 'Open dashboard' if signed_in else 'Log in' }}</a>
+  <a class="btn" href="{{ '/' if signed_in else url_for('pages.login_page', next='/license') }}">{{ 'Open dashboard' if signed_in else 'Log in' }}</a>
 </header>
 <main class="lic-main">
   <h1>Project license</h1>
   <p class="lic-lead">A license confirms that a project was completed by its team member and is approved for publishing. Your project can be hosted on any platform.</p>
-  <div id="license"></div>
+  {% if signed_in %}<div id="license"></div>{% else %}<section class="card lic lic-login">
+    <h2>Log in to manage your license</h2>
+    <p>Your license key belongs to your account and is active while your plan is active.</p>
+    <a class="btn accent lg" href="{{ url_for('pages.login_page', next='/license') }}">Log in or create an account</a>
+  </section>{% endif %}
 </main>
 <script src="{{ url_for('static', filename='js/api.js') }}"></script>
 <script src="{{ url_for('static', filename='js/icons.js') }}"></script>
