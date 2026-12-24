@@ -1,0 +1,214 @@
+{
+ "id": "reconcilex",
+ "name": "RECONCILEX",
+ "title": "Intelligent Financial Reconciliation Engine",
+ "publisher": "Fobes Skill Itech Pvt Ltd",
+ "summary": "A reconciliation engine for a retail company. It compares bank, UPI and ledger transactions, explains every match and sends open differences to a person for approval.",
+ "stack": [
+  "Python",
+  "FastAPI",
+  "Pandas",
+  "RapidFuzz",
+  "PostgreSQL",
+  "Celery",
+  "Redis",
+  "React",
+  "Docker"
+ ],
+ "code_folder": "05_Starter_Code",
+ "signature": "backend/app/verify/routes.py",
+ "screens": "frontend/src/pages/",
+ "capabilities": [
+  {
+   "name": "Data foundation",
+   "summary": "One transaction table for all sources, with a data quality profile",
+   "files": [
+    "backend/app/data/models.py",
+    "backend/app/data/loader.py",
+    "backend/app/data/profile.py"
+   ]
+  },
+  {
+   "name": "Multi-format import",
+   "summary": "Bank, UPI and ledger files in four formats",
+   "files": [
+    "backend/app/importers/meridian_csv.py",
+    "backend/app/importers/southern_trust_xlsx.py",
+    "backend/app/importers/upi_json.py",
+    "backend/app/importers/ledger_csv.py",
+    "backend/app/importers/service.py"
+   ]
+  },
+  {
+   "name": "Exact matching",
+   "summary": "Normalised references, tolerance and date limits",
+   "files": [
+    "backend/app/matching/registry.py",
+    "backend/app/matching/normalize.py",
+    "backend/app/matching/rules.py",
+    "backend/app/matching/exact.py"
+   ]
+  },
+  {
+   "name": "Fuzzy matching",
+   "summary": "Similar names and references with an explained confidence",
+   "files": [
+    "backend/app/matching/confidence.py",
+    "backend/app/matching/fuzzy.py"
+   ]
+  },
+  {
+   "name": "One-to-many matching",
+   "summary": "Settlement batches and split payments",
+   "files": [
+    "backend/app/matching/grouping.py",
+    "backend/app/security/columns.py"
+   ]
+  },
+  {
+   "name": "Exception detection and runs",
+   "summary": "Duplicate, missing and wrong amounts, found in background runs",
+   "files": [
+    "backend/app/cases/detector.py",
+    "backend/app/jobs/runner.py",
+    "backend/app/jobs/tasks.py"
+   ]
+  },
+  {
+   "name": "Approval and audit trail",
+   "summary": "Reviewed cases, approval levels and a protected history",
+   "files": [
+    "backend/app/cases/review.py",
+    "backend/app/cases/audit.py"
+   ]
+  },
+  {
+   "name": "Rule workbench",
+   "summary": "Matching rules tested on real data before use",
+   "files": [
+    "backend/app/matching/workbench.py"
+   ]
+  },
+  {
+   "name": "Provider fee check",
+   "summary": "UPI fees compared with the contracts",
+   "files": [
+    "backend/app/reports/fees.py"
+   ]
+  },
+  {
+   "name": "Control checks",
+   "summary": "Independent checks of every result",
+   "files": [
+    "backend/app/matching/controls.py"
+   ]
+  },
+  {
+   "name": "Dashboard and Excel report",
+   "summary": "Daily figures, branch targets and an auditor's workbook",
+   "files": [
+    "backend/app/reports/metrics.py",
+    "backend/app/reports/excel_report.py",
+    "backend/app/reports/insights.py"
+   ]
+  },
+  {
+   "name": "Production security",
+   "summary": "Sign-in, limits, health checks and backup",
+   "files": [
+    "backend/app/security/auth.py",
+    "backend/app/security/ratelimit.py",
+    "backend/app/health.py",
+    "backend/app/tools/backup.py"
+   ]
+  }
+ ],
+ "kit": {
+  "backend/app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/api/routes.py": "f25f5391209848a92209154a4015295f34e4a5959821cc73008434618e8d618f",
+  "backend/app/cases/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/cases/audit.py": "264a28d8789be0313b82f33527fc0eee85d367947682b8b6c54cdc568d7258c6",
+  "backend/app/cases/detector.py": "c7a2f25949d0e37058a6f57704f3bb941a6ee8e1c3257fe00e4b9ea154bae684",
+  "backend/app/cases/review.py": "4aeaced5e2fdd26c2c710f98efa1366ab9e97ae02ca490a981e354296e189ce8",
+  "backend/app/config.py": "b3069a3e9fa977407740cd9a0604f7f82066c3fe80d6c474babc769f42bcfd16",
+  "backend/app/data/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/data/db.py": "0524410a6bed7eeb0ccc865554d0e7df5c4645019d38cde172fb400b61602668",
+  "backend/app/data/loader.py": "df598e26a7ec791929f7843722eacf9507d321736c13094b171d96ce5a8cf7e3",
+  "backend/app/data/models.py": "24bd91b2afd7d25da015841ddd99bbb14afa6a29c91678113b1fe5351886b160",
+  "backend/app/data/profile.py": "edd5e89b7c9722eaf4ec9b04ab7158d5b5f834889a03aeb458b189656d0969bc",
+  "backend/app/health.py": "aeaabbc80b2b2f6628799a43618438986eddbc39530bb29654ea3cfa017c3688",
+  "backend/app/hub/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/hub/cli.py": "43fe36fa0b8b5374a1083917fb797157e1191a89befbb3a4e864cfdcd8d10ffc",
+  "backend/app/hub/client.py": "fabafbb09ec626e240786c177d7e146e5a8923d11417e5529a4db9f77d0bd92e",
+  "backend/app/hub/connect.py": "6913d0344844bf3ccf93b2e073ba322f3d798b0483eb79479e4a169366003c50",
+  "backend/app/hub/final.py": "fef721803ee8470b8474b25ef60c6562e87dd315473d0f590770a91144665fa3",
+  "backend/app/hub/packs.py": "46d2732128f6d8f5128c0a86272146835073db822e27996ec36796000074633f",
+  "backend/app/hub/pull.py": "10bea4df76c98842050b95e5c74a4f8eb18cacbf3934721d83de60768f861672",
+  "backend/app/hub/register.py": "194a9a64653a65c40ec90d32e09a2a2279b6fe01eadd6e4fa632ea376c8e4072",
+  "backend/app/hub/review.py": "1d2619fd2797cc2eeeeaddf03ca938d55671e4fcca56e464498fe5db9b1551fa",
+  "backend/app/hub/sprint.py": "102ca2ea4b0b155aa5f69a9e1ad9dc39c2831d10e5ccea10bd27dd55918304dc",
+  "backend/app/hub/sync.py": "d601c7e8485a3d5d626dbcf5f134b8dd352972df780e377655e69575e97bba77",
+  "backend/app/importers/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/importers/ledger_csv.py": "609467afb3f3c894dc82cfdb12fac895c14a5cfe03e491dffe9edc9a6ea7e08d",
+  "backend/app/importers/meridian_csv.py": "176e8b428b88188a7022f8e40d654fa2df5fdadbf7d2a75b3bc1a28d3dc7f5f6",
+  "backend/app/importers/service.py": "ef358fd9ca469bf5cddce2d4ee23525e5db159e6866ddeb5a0b62dc300270173",
+  "backend/app/importers/southern_trust_xlsx.py": "41913d09760b0ed86f467f98126779bd0814194ac4a55fed061b21dabb849bd2",
+  "backend/app/importers/upi_json.py": "4337d8335f8b2fb3f1b3b9f6698b7baf22a3ff19465c91721a0d022158b4b8f1",
+  "backend/app/jobs/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/jobs/celery_app.py": "39df77fef1a8f81268fbfc8dd33281f7fed37354cca76ae249c14a295571605a",
+  "backend/app/jobs/runner.py": "8751a087df45eca6bde48647dae5f99f41431b3464990c8a99bbe41ff9d10b08",
+  "backend/app/jobs/tasks.py": "6ef5dcaef4850f4a7093635370841cca5a7e662890d574b61895957d10bd2030",
+  "backend/app/license/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/license/guard.py": "a864a24ed89e0a8f0bc67b62717670fc0750b47bebe925d377e09c7c8d2dd558",
+  "backend/app/license/status.py": "5342658ab772a486291d9f8d59cd1feb112284f4facb8674de0d870c11a6e42a",
+  "backend/app/logging_setup.py": "f22192e1177eed313c7fbdb9e17cb9f5f6d5be1011721e62d490f77e3132fc16",
+  "backend/app/main.py": "ce1f513d72302a85655cadb043d54392013de787bf31ac73abdd7a4850fdba3d",
+  "backend/app/matching/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/matching/confidence.py": "926c55ee733186a010f174e80381212f960a782cfe0e6c2a01630cf58e9459f0",
+  "backend/app/matching/controls.py": "c64757bf4d5572165095031e91c456905224f506d0e4462fb72a69c83cebeb2b",
+  "backend/app/matching/engine.py": "d6c0405d567747f95dc8a1a4c29ceab8daa358a50f5a0799475b18c3801c99a7",
+  "backend/app/matching/exact.py": "6198e07cc48691635439a015738d9147bbc6733b58e1439af82750ee0b5337c8",
+  "backend/app/matching/fuzzy.py": "a4b7c90d0da90ad50caa69324074a1080306b5f737fe20abdcac62d111097139",
+  "backend/app/matching/grouping.py": "1d9c6ae3ff2f7cc82c7e60e15e2731ff5f0d97170375daab4aa43bb1e9bd315b",
+  "backend/app/matching/normalize.py": "c8dc76b3ab50d97dc9d8e6dd0436969799aa42188148c4d42981cd7ea1c1ebad",
+  "backend/app/matching/registry.py": "0644c3b4766aa2c5a18c18890f59e3f261bdfdc00a979eb9b2442269146a0cf1",
+  "backend/app/matching/rules.py": "81ebe22503e920017cafca2d6afa730d1be1f1481b735449625a6b317def3ec8",
+  "backend/app/matching/workbench.py": "09a2c592292b65c296b62eba0c7100a61d4e84593cec6aeb76f7fe36ddd80644",
+  "backend/app/reports/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/reports/excel_report.py": "58c8f397dd256b4380b9502fbf39f3629295df28e32606661bf4cabb9a179cc4",
+  "backend/app/reports/fees.py": "f6f760a95a78b128d8b17b33824bad75d2fcfa71857c085295f3ceab2e504bc6",
+  "backend/app/reports/insights.py": "0e050a5f613ce24ff37e4087bc4c5ed2902c835b1a7f27e9f48b5d23d285adf9",
+  "backend/app/reports/metrics.py": "c8bdf2389e2f3847c72d671bc30231909862df81e755edf3ccc1300f427a27a7",
+  "backend/app/security/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/security/auth.py": "c72f13ff15cab7368421f7c639cd2d7e1cf66da417c3713f12170c198254e3dd",
+  "backend/app/security/columns.py": "3f50ce3e9fb924fec0b4b0e5979166cd5cdc286e3ddec3dbe7694d3168247ddc",
+  "backend/app/security/ratelimit.py": "e8b83d3f34587aa64f81bd7c1adfad7f766d7143f064e7361b50e4f238980275",
+  "backend/app/tools/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/tools/acceptance_runner.py": "d37a59383f250915f6e06302f9ee1a6ca9a2270899f8fa6f9f6e466333b90d5c",
+  "backend/app/tools/backup.py": "15e0a09005f901fed8c92c741b0668e7176f35f0c1e095e2b0e3473b97d23964",
+  "backend/app/tools/bootstrap.py": "3c751c7e11b10a83d18a2691a4221a3a0cea48034fb9f9b89b6bdfdd05307b88",
+  "backend/app/tools/check_config.py": "f1e5bf83305243fe7c49dd5d242fc50a424a202e9ea64eba26167119bc83840d",
+  "backend/app/tools/deploy_data.py": "bab0be6c01267034dd400b29596affaea978885f8cc9ad9195b891d72f826b15",
+  "backend/app/tools/test_summary.py": "405e5620ba9a47facd9c02e15baec8fbe4d0969b2840f73ee185c4e1fa0a3550",
+  "backend/app/verify/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/verify/results.py": "6b4f4bfce97b0dfdbe8999843bac6e21a99bd28a9e500b71d364fcbc1f119b6a",
+  "backend/app/verify/routes.py": "ee3426a885637bc802db6c95261bd3035811fec6c21d14396281a1fd75b54ff4",
+  "backend/tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/tests/integration/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/tests/quality/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/tests/test_starter.py": "84b377ff61f01f117afc898203513111705898333d9e8f4238f7ca44b095c3de",
+  "backend/tests/unit/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "frontend/index.html": "4fef0619b6f4de1f32b62170beba7f30c2b8ed02469ec65d42f04f5abd5586aa",
+  "frontend/src/App.jsx": "bc56ddf72a20c118d3108c135bd2e92ba7d23f65a1b2919731b8a0af2324f987",
+  "frontend/src/api/client.js": "0035dc77965db857b2a8cc2b4720fcff21367447ad159dae3619e015ee87ddf5",
+  "frontend/src/brand_tokens.css": "f919844fee11b547546d41400b19a113de6bc6629d353deded5f6331ecce6efc",
+  "frontend/src/components/Layout.jsx": "ac3d7b5afd9e82c0e2ff3d8926a8de657e87554109ac6dd03f7d837969982871",
+  "frontend/src/components/LicenseFooter.jsx": "ea0f495c45e33f040be65463d74da34b8b387988acfb8e862fce3e917b797dcd",
+  "frontend/src/components/Status.jsx": "a398f388d5dbc3fe79b2089ff4877261d5f0f49b721650c3f9d859a348189e97",
+  "frontend/src/main.jsx": "f8208273bb281cda42623980ca9a7e26cf584d504fc707772102f85d482c6598",
+  "frontend/src/pages/Home.jsx": "9c3564b845b96d5614569fb33ae3244a53f3093a80db332c7fc764f94919c9dc",
+  "frontend/src/styles.css": "d88e77f49420a1def988ed4adc0b0135db2ec981dbd96786338b33cfe81be54b",
+  "frontend/vite.config.js": "c4a0d688bae5e8e3fb08bf532b653d7984ab74afa75130ce8fa1336bf2c53196"
+ }
+}
