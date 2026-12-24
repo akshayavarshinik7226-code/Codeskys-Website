@@ -127,6 +127,11 @@ class LicenseTests(AppTestCase):
         part = visitor.get("/help/license?part=1").get_data(as_text=True)              # inside the application: Account menu > AI Assistant
         self.assertIn('id="copy-guide"', part)
         self.assertNotIn("<html", part)
+        other = visitor.get("/help/github").get_data(as_text=True)
+        self.assertIn("Only select repositories", other)
+        self.assertIn("Paste a URL", visitor.get("/help/github.md").get_data(as_text=True))
+        self.assertEqual((visitor.get("/help/other").status_code, visitor.get("/help/other.md").status_code), (404, 404))
+        self.assertNotIn("{install}", other)
         self.assertIn('label: "AI Assistant"', self.client.get("/static/js/app.js").get_data(as_text=True))
 
     def test_keys_are_never_stored(self):

@@ -1042,7 +1042,11 @@
       const q = input.value.trim().toLowerCase();
       clear(list);
       const items = repos.filter((r) => !q || r.full_name.toLowerCase().includes(q));
-      if (!items.length) { list.append(el("p", "muted", "No repositories match.")); return; }
+      if (!items.length) {
+        const address = /^https?:|\.[a-z]{2,}(\/|$)/i.test(q);      // an address typed into the search box belongs to the other tab
+        list.append(el("p", "muted", address ? "This box searches your repositories. To enter an address, use <a class='link' href='#/new?tab=import&repo=" + encodeURIComponent(input.value.trim()).replace(/'/g, "%27") + "'>Paste a URL</a>." : "No repositories match."));
+        return;
+      }
       items.slice(0, 60).forEach((r) => {
         const row = el("div", "row");
         row.style.cssText = "padding:12px 0;border-top:1px solid var(--line);gap:12px";
@@ -1174,7 +1178,7 @@
       };
       const live = field("Live project", seen.live_url, "https://my-project.example.com");
       const github = field("GitHub repository", seen.github_url, "https://github.com/your-name/your-project");
-      if (!seen.github_connected) box.append(el("div", "callout info", svg("info") + "<div>Connect GitHub once, so Codeskys can confirm that the repository is yours. <a class='link' href='#/new?tab=connected'>Connect GitHub</a></div>"));
+      if (!seen.github_connected) box.append(el("div", "callout info", svg("info") + "<div>Connect GitHub once, so Codeskys can confirm that the repository is yours. <a class='link' href='#/new?tab=connected'>Connect GitHub</a> · <a class='link' href='/help/github' target='_blank' rel='noopener'>Guide</a></div>"));
       const out = el("div"); out.setAttribute("aria-live", "polite");
       const toLicense = () => { sessionStorage.setItem("codeskys-license", JSON.stringify([live.value.trim(), github.value.trim()])); go("#/license"); };
       if (seen.licensed === false) {
@@ -1190,7 +1194,7 @@
           const r = await Api.post("/api/project-reader/create", { live_url: live.value.trim(), github_url: github.value.trim() });
           go("#/projects/" + r.project.slug);
         } catch (e) {
-          const link = e.message.includes("read-only access") && seen.github_access_url ? " <a class='link' target='_blank' rel='noopener' href='" + esc(seen.github_access_url) + "'>Give access on GitHub</a>" : "";
+          const link = e.message.includes("read-only access") && seen.github_access_url ? " <a class='link' target='_blank' rel='noopener' href='" + esc(seen.github_access_url) + "'>Give access on GitHub</a> · <a class='link' target='_blank' rel='noopener' href='/help/github#guide-access'>Guide</a>" : "";
           out.append(el("div", "callout bad", svg("alert") + "<div>" + esc(e.message) + link + "</div>"));
         }
         finally { unspin(run); }

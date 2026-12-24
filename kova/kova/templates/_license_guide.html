@@ -1,12 +1,13 @@
 <div class="guide">
   <article>
+    <nav class="guide-tabs" aria-label="Guides">{% for k, t in guides %}<a href="/help/{{ k }}" data-guide="{{ k }}"{% if k == key %} aria-current="page"{% endif %}>{{ t }}</a>{% endfor %}</nav>
     <header class="guide-head">
       <h1>{{ title }}</h1>
       <p>{{ lead }}</p>
       <div class="guide-actions">
         <a class="btn sm" href="{{ ask_chatgpt }}" target="_blank" rel="noopener">Open in ChatGPT</a>
         <a class="btn sm" href="{{ ask_claude }}" target="_blank" rel="noopener">Open in Claude</a>
-        <button class="btn sm" type="button" id="copy-guide" hidden>Copy page</button>
+        <button class="btn sm" type="button" id="copy-guide" data-guide="{{ key }}" hidden>Copy page</button>
       </div>
       <p class="guide-note">{{ warning }}</p>
     </header>

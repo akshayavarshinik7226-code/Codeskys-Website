@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import requests
-from flask import Blueprint, Response, current_app, jsonify, render_template, request
+from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request
 from markupsafe import escape
 
 from .auth import current_user
@@ -262,23 +262,34 @@ def _send_code(data, email):
 
 
 # ------------------------------------------------------------------ the public guide, also for AI assistants
-@bp.get("/help/license")
-def guide():
-    from . import license_guide
-    return render_template("_license_guide.html" if request.args.get("part") else "license_guide.html", platform_name=current_app.config["PLATFORM_NAME"], **license_guide.view(_base()))
+def _guide_values() -> dict:
+    from .reader import install_url
+    return {"base": _base(), "name": current_app.config["PLATFORM_NAME"], "install": install_url() or "https://github.com/settings/installations"}
 
 
-@bp.get("/help/license.md")
-def guide_text():
+@bp.get("/help/<name>")
+def guide(name):
     from . import license_guide
-    return Response(license_guide.markdown(_base()), content_type="text/markdown; charset=utf-8")
+    if name not in license_guide.GUIDES:
+        abort(404)
+    return render_template("_license_guide.html" if request.args.get("part") else "license_guide.html",
+                           platform_name=current_app.config["PLATFORM_NAME"], **license_guide.view(name, _guide_values()))
+
+
+@bp.get("/help/<name>.md")
+def guide_text(name):
+    from . import license_guide
+    if name not in license_guide.GUIDES:
+        abort(404)
+    return Response(license_guide.markdown(name, _guide_values()), content_type="text/markdown; charset=utf-8")
 
 
 @bp.get("/llms.txt")
 def llms():
     base = _base()
     return Response(f"# {current_app.config['PLATFORM_NAME']}\n\n> Hosting for projects, and project licenses.\n\n## Guides\n\n"
-                    f"- [How to get your project license]({base}/help/license.md): complete steps, from the live project to the active license\n", content_type="text/plain; charset=utf-8")
+                    f"- [How to get your project license]({base}/help/license.md): complete steps, from the live project to the active license\n"
+                    f"- [Connect GitHub]({base}/help/github.md): connect the account, give read-only access, create the project\n", content_type="text/plain; charset=utf-8")
 
 
 @bp.get("/robots.txt")
@@ -288,7 +299,7 @@ def robots():
 
 @bp.get("/sitemap.xml")
 def sitemap():
-    urls = "".join(f"<url><loc>{escape(_base() + p)}</loc></url>" for p in ("/", "/license", "/help/license"))
+    urls = "".join(f"<url><loc>{escape(_base() + p)}</loc></url>" for p in ("/", "/license", "/help/license", "/help/github"))
     return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>', content_type="application/xml")
 
 

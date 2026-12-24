@@ -442,6 +442,10 @@ def _day(iso: str) -> str:
         return ""
 
 
+def _has_answer(a) -> bool:
+    return a["status"] == "answered" and bool(a["answer"]) and not str(a["answer"]).lower().startswith("not found")
+
+
 def build_page(profile, name, live, work, results, saved, lic, has_app, read_at) -> bytes:
     from flask import render_template
     runs = []
@@ -457,7 +461,8 @@ def build_page(profile, name, live, work, results, saved, lic, has_app, read_at)
         for k, v in overview.items():
             if isinstance(v, (int, float)) and not isinstance(v, bool) and len(metrics) < 6:
                 metrics.append({"label": k.replace("_", " ").capitalize()[:40], "value": f"{v:,.1f}".rstrip("0").rstrip(".") if isinstance(v, float) else f"{v:,}"})
-    answered = [a for a in results["answers"] if a["status"] == "answered" and a["answer"]]
+    metrics = metrics if any(m["value"] not in ("0", "") for m in metrics) else []          # a row of zeros says nothing
+    answered = [a for a in results["answers"] if _has_answer(a)]
     missing = [a for a in results["answers"] if a not in answered]
     return render_template("project_page.html", p=profile, name=name, live=live, work=work, answers=answered, missing=missing, runs=runs[:3],
                            metrics=metrics, license=lic, has_app=has_app, read_on=_day(read_at), answered_on=_day(results.get("answered_at") or "")).encode()
@@ -486,7 +491,7 @@ def read_project(db, user, slug: str, name: str, live_url: str, github_url: str)
     shown = {"id": str(lic.get("license_id") or ""), "status": str(lic.get("status") or "")} if lic else None
     out["index.html"] = build_page(profile, name, origin, work, results, saved, shown, bool(front), read_at)
     summary = {"project": profile["id"], "live_url": origin, "github_url": repo["url"], "read_at": read_at, "front_end": bool(front),
-               "answers": sum(a["status"] == "answered" for a in results["answers"]), "completed": sum(c["state"] == "completed" for c in work["capabilities"]),
+               "answers": sum(_has_answer(a) for a in results["answers"]), "completed": sum(c["state"] == "completed" for c in work["capabilities"]),
                "capabilities": len(work["capabilities"])}
     return out, summary
 

@@ -268,10 +268,14 @@
     mount(host, { url: address, envHref: "#/projects/" + p.slug + "/env" });
   }));
   // Account menu > AI Assistant: the public guide, inside the application
-  K.route("assistant", async () => {
+  async function assistant(name) {
     K.setNav(""); K.setCrumbs([{ label: "AI Assistant" }]);
     const host = K.el("div", "guide-host"); K.setView(K.view(host));
-    try { host.innerHTML = await (await fetch("/help/license?part=1")).text(); window.LicenseGuide(host); }
-    catch (_) { host.textContent = "The guide could not be loaded. Please try again."; }
-  });
+    try {
+      host.innerHTML = await (await fetch("/help/" + (name === "github" ? "github" : "license") + "?part=1")).text(); window.LicenseGuide(host);
+      host.querySelectorAll("a[data-guide]").forEach((a) => { a.href = "#/assistant" + (a.dataset.guide === "github" ? "/github" : ""); });
+    } catch (_) { host.textContent = "The guide could not be loaded. Please try again."; }
+  }
+  K.route("assistant", () => assistant("license"));
+  K.route("assistant/:name", (a) => assistant(a.name));
 })();

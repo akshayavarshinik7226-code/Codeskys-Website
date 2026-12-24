@@ -6,7 +6,7 @@ window.LicenseGuide = function (root) {
   const label = b.textContent;
   b.hidden = false;
   b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(await (await fetch("/help/license.md")).text()); b.textContent = "Copied"; }
+    try { await navigator.clipboard.writeText(await (await fetch("/help/" + b.dataset.guide + ".md")).text()); b.textContent = "Copied"; }
     catch (_) { b.textContent = "Copy failed"; }
     setTimeout(() => { b.textContent = label; }, 2500);
   });
