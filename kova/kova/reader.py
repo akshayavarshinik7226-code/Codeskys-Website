@@ -314,6 +314,8 @@ def install_url() -> str:
 def read_repository(full_name: str, token, username: str = "", must_own: bool = True) -> dict:
     """{path: bytes} of the source files of the default branch. Only the owner or a collaborator with write access.
     A read-only GitHub App token may report no write access for the owner, so the owner's name counts too."""
+    if must_own and not token:
+        raise ReaderError("Connect your GitHub account first, so Codeskys can confirm that the repository is yours.", 409, "github")
     r = _github("/repos/" + full_name, token)
     if r.status_code in (401, 403, 404):
         if token and install_url():
@@ -554,7 +556,11 @@ def inspect():
         return jsonify(known=False, repository=is_repo)
     if profile is None:
         return jsonify(known=False, repository=is_repo)
-    return jsonify(known=True, project={"id": profile["id"], "name": profile["name"], "title": profile["title"]}, live_url=live, github_url=github,
+    try:
+        licensed = license_for(user, origin_of(live)) is not None if live else None        # None: not known yet
+    except ReaderError:
+        licensed = None
+    return jsonify(known=True, licensed=licensed, project={"id": profile["id"], "name": profile["name"], "title": profile["title"]}, live_url=live, github_url=github,
                    github_connected=github_token(db, user) is not None, github_access_url=install_url())
 
 

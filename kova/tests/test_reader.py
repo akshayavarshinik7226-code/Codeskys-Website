@@ -98,6 +98,12 @@ class ReaderTests(AppTestCase):
         self.assertTrue(d["known"]); self.assertEqual(d["project"]["name"], "COGNIX"); self.assertTrue(d["github_connected"])
         self.assertTrue(self.post("/api/project-reader/inspect", {"url": "https://github.com/sam/cognix-sam"}).get_json()["known"])
 
+    def test_new_project_knows_whether_the_license_is_missing(self):
+        self.assertIs(self.post("/api/project-reader/inspect", {"url": self.live}).get_json()["licensed"], True)
+        self.licensed = []
+        self.assertIs(self.post("/api/project-reader/inspect", {"url": self.live}).get_json()["licensed"], False)
+        self.assertIsNone(self.post("/api/project-reader/inspect", {"url": "https://github.com/sam/cognix-sam"}).get_json()["licensed"])
+
     def test_other_projects_continue_with_the_normal_deployment(self):
         self.repo = {"package.json": b"{}"}
         self.assertEqual(self.post("/api/project-reader/inspect", {"url": "https://github.com/sam/shop"}).get_json(), {"known": False, "repository": True})
@@ -164,6 +170,11 @@ class ReaderTests(AppTestCase):
             conn = connect(self.app.config["DATABASE"])
             store_account(conn, self.student_id, "github", {"id": 7, "username": "sam", "name": "Sam"}, "token"); conn.close()
         self.assertEqual(self.create().status_code, 201)
+
+    def test_a_connected_github_account_is_needed(self):
+        with mock.patch.object(reader, "github_token", return_value=None):
+            r = self.create()
+        self.assertEqual(r.status_code, 409); self.assertIn("Connect your GitHub account first", r.get_json()["error"])
 
     def test_both_links_are_needed_and_kept(self):
         self.assertEqual(self.create(github_url="").status_code, 422)

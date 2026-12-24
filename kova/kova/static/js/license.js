@@ -20,7 +20,7 @@
     opts = opts || {};
     const mine = h("div");
     root.append(mine);
-    let url = opts.url || "", github = "", busy = false;
+    let url = opts.url || "", github = opts.github || "", busy = false;
     const id = "lic-url", tabs = h("div", { class: "lic-tabs", role: "tablist", "aria-label": "Project license" }), body = h("div", { class: "lic-body", role: "tabpanel" });
     root.append(h("section", { class: "card lic" }, tabs, body));
 
@@ -144,6 +144,15 @@
     return;
   }
   const K = window.Codeskys;
+  // In the main menu too: a person without a project here can still get the license of a project hosted anywhere.
+  K.route("license", async () => {
+    K.setNav("license"); K.setCrumbs([{ label: "License" }]);
+    let links = [];
+    try { links = JSON.parse(sessionStorage.getItem("codeskys-license") || "[]"); sessionStorage.removeItem("codeskys-license"); } catch (_) {}
+    const host = K.el("div");
+    K.setView(K.view(K.pageHead("Project license", "Get or verify the license of your project, or replace a lost key. Your project can be hosted on any platform."), host));
+    mount(host, { url: links[0] || "", github: links[1] || "" });
+  });
   K.route("projects/:slug/license", (a) => K.projectShell(a.slug, "license", async (p, body) => {
     const live = p.production && p.production.status === "ready" && !p.production.is_simulated && p.live_url;
     const address = !live ? "" : p.primary_domain ? "https://" + p.primary_domain : new URL(p.live_url, location.origin).href;

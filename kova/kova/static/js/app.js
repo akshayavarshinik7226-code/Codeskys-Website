@@ -269,6 +269,7 @@
     { id: "overview", label: "Overview", href: "#/", icon: "overview" },
     { id: "mission", label: "Mission Control", href: "#/mission", icon: "bolt" },
     { id: "projects", label: "Projects", href: "#/projects", icon: "projects" },
+    { id: "license", label: "License", href: "#/license", icon: "key" },
     { id: "deployments", label: "Deployments", href: "#/deployments", icon: "deployments" },
     { id: "analytics", label: "Analytics", href: "#/analytics", icon: "analytics" },
     { id: "activity", label: "Activity", href: "#/activity", icon: "activity" },
@@ -1172,9 +1173,15 @@
       };
       const live = field("Live project", seen.live_url, "https://my-project.example.com");
       const github = field("GitHub repository", seen.github_url, "https://github.com/your-name/your-project");
-      if (!seen.github_connected) box.append(el("div", "callout info", svg("info") + "<div>If your repository is private, connect GitHub once so Codeskys can read it. <a class='link' href='#/new?tab=connected'>Connect GitHub</a></div>"));
+      if (!seen.github_connected) box.append(el("div", "callout info", svg("info") + "<div>Connect GitHub once, so Codeskys can confirm that the repository is yours. <a class='link' href='#/new?tab=connected'>Connect GitHub</a></div>"));
       const out = el("div"); out.setAttribute("aria-live", "polite");
-      const run = K.btn("Create project", { cls: "accent", icon: "rocket", onClick: async () => {
+      const toLicense = () => { sessionStorage.setItem("codeskys-license", JSON.stringify([live.value.trim(), github.value.trim()])); go("#/license"); };
+      if (seen.licensed === false) {
+        box.append(el("div", "callout info", svg("key") + "<div><b>This project needs its license first.</b> Get the license, then come back here and create the project.</div>"));
+        const get = K.btn("Get license", { cls: "accent", icon: "key", onClick: toLicense }); get.style.justifySelf = "start"; box.append(get);
+        if (State.user.role !== "admin") return;
+      }
+      const run = K.btn("Create project", { cls: seen.licensed === false ? "" : "accent", icon: "rocket", onClick: async () => {
         clear(out);
         if (!live.value.trim() || !github.value.trim()) { out.append(el("div", "callout bad", svg("alert") + "<div>Enter both links.</div>")); return; }
         spin(run, "Reading your project…");
