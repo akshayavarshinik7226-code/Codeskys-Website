@@ -930,6 +930,24 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_edge_requests ON edge_requests(project_id, ts);
     """,
+    # 32: program projects (kova.reader): the two links of a person's project and the last time a project was read
+    """
+    CREATE TABLE project_links (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        live_url TEXT NOT NULL,
+        github_url TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, live_url)
+    );
+    CREATE TABLE project_reads (
+        project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        profile TEXT NOT NULL,
+        live_url TEXT NOT NULL,
+        github_url TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        read_at TEXT NOT NULL
+    );
+    """,
 ]
 
 

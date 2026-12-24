@@ -1129,9 +1129,9 @@
     const model = { repo: null, framework: "static", name: "", slug: "", branch: "main", env: [],
       install_command: "", build_command: "", output_dir: "", start_command: "", root_dir: "", port: "", deploy: true };
 
-    form.innerHTML = "<h3 style='margin:0 0 4px'>Import Git repository</h3><p class='muted' style='margin:0 0 16px'>Paste a public GitHub URL to get started.</p>";
+    form.innerHTML = "<h3 style='margin:0 0 4px'>Import Git repository</h3><p class='muted' style='margin:0 0 16px'>Paste the GitHub address or the live address of your project.</p>";
     const repoField = el("div", "field");
-    repoField.innerHTML = "<label>Repository URL</label>";
+    repoField.innerHTML = "<label>Project address</label>";
     const repoGroup = el("div", "input-group right");
     const repoInput = el("input", "input mono"); repoInput.placeholder = "https://github.com/owner/repo"; repoInput.value = prefillRepo || "";
     const repoBtn = el("button", "btn accent", "Fetch");
@@ -1146,6 +1146,9 @@
       if (!url) return;
       spin(repoBtn, "Fetching…");
       try {
+        const seen = await Api.post("/api/project-reader/inspect", { url });
+        if (seen.known) { paintProgram(seen); return; }
+        if (!seen.repository) { toast("Codeskys publishes from a GitHub address or your files. Paste the GitHub address of this project.", "error"); return; }
         const { repo } = await Api.get("/api/git/inspect?url=" + encodeURIComponent(url));
         model.repo = repo; model.framework = repo.framework || "auto";
         model.name = repo.repo; model.branch = repo.default_branch || ""; if (repo.root_dir) model.root_dir = repo.root_dir;
@@ -1154,6 +1157,34 @@
         offerAnalysis(url);
       } catch (e) { toast(e.message, "error"); }
       finally { unspin(repoBtn); }
+    }
+    // A program project: both links, read once and published with its own work and results (kova/reader.py).
+    function paintProgram(seen) {
+      clear(detail);
+      const box = el("div", "stack"); box.style.cssText = "display:grid;gap:14px;margin-top:16px"; detail.append(box);
+      side.innerHTML = "<h3 style='margin:0 0 14px'>How it works</h3><ol style='margin:0;padding-left:20px;line-height:1.9'><li>Codeskys confirms that the project is yours.</li><li>It reads your live project and your GitHub repository.</li><li>It publishes your application and your completed work.</li><li>You get one link to share.</li></ol>";
+      box.append(el("div", "callout live", svg("check") + "<div><b>" + esc(seen.project.name) + "</b> " + esc(seen.project.title) + "</div>"));
+      const field = (label, value, hint) => {
+        const f = el("div", "field"), id = "pr-" + label.split(" ")[0].toLowerCase();
+        f.innerHTML = "<label for='" + id + "'>" + esc(label) + "</label>";
+        const input = el("input", "input mono"); input.id = id; input.value = value || ""; input.placeholder = hint;
+        f.append(input); box.append(f); return input;
+      };
+      const live = field("Live project", seen.live_url, "https://my-project.example.com");
+      const github = field("GitHub repository", seen.github_url, "https://github.com/your-name/your-project");
+      if (!seen.github_connected) box.append(el("div", "callout info", svg("info") + "<div>If your repository is private, connect GitHub once so Codeskys can read it. <a class='link' href='#/new?tab=connected'>Connect GitHub</a></div>"));
+      const out = el("div"); out.setAttribute("aria-live", "polite");
+      const run = K.btn("Create project", { cls: "accent", icon: "rocket", onClick: async () => {
+        clear(out);
+        if (!live.value.trim() || !github.value.trim()) { out.append(el("div", "callout bad", svg("alert") + "<div>Enter both links.</div>")); return; }
+        spin(run, "Reading your project…");
+        try {
+          const r = await Api.post("/api/project-reader/create", { live_url: live.value.trim(), github_url: github.value.trim() });
+          go("#/projects/" + r.project.slug);
+        } catch (e) { out.append(el("div", "callout bad", svg("alert") + "<div>" + esc(e.message) + "</div>")); }
+        finally { unspin(run); }
+      } });
+      run.style.justifySelf = "start"; box.append(run, out);
     }
     repoBtn.onclick = fetchRepo;
     repoInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchRepo(); } });
@@ -1364,7 +1395,7 @@
     if (p.shared) actions.append(el("span", "badge", "Shared · " + esc(p.my_role)));
     if (p.my_role === "viewer") { /* read-only access: no deploy button */ }
     else if (p.access && p.access.blocked) actions.append(K.btn("Upgrade to continue", { cls: "accent", icon: "bolt", href: "#/billing" }));
-    else actions.append(K.btn(p.source_type === "upload" ? "Upload new files" : "Deploy", { cls: "accent", icon: p.source_type === "upload" ? "upload" : "rocket", onClick: () => openDeployModal(p) }));
+    else actions.append(K.btn(p.program ? "Read project again" : p.source_type === "upload" ? "Upload new files" : "Deploy", { cls: "accent", icon: p.source_type === "upload" ? "upload" : "rocket", onClick: () => openDeployModal(p) }));
     const more = el("button", "icon-btn", svg("dots", "sm")); more.onclick = () => projectDetailMenu(more, p); actions.append(more); head.append(actions);
 
     const layout = el("div", "layout-side project-workspace");
@@ -1388,7 +1419,7 @@
 
   function projectDetailMenu(anchor, p) {
     K.dropdown(anchor, [
-      { label: p.access && p.access.blocked ? "Upgrade to continue" : p.source_type === "upload" ? "Upload new files" : "Deploy now", icon: p.access && p.access.blocked ? "bolt" : p.source_type === "upload" ? "upload" : "rocket", action: () => openDeployModal(p) },
+      { label: p.access && p.access.blocked ? "Upgrade to continue" : p.program ? "Read project again" : p.source_type === "upload" ? "Upload new files" : "Deploy now", icon: p.access && p.access.blocked ? "bolt" : p.source_type === "upload" ? "upload" : "rocket", action: () => openDeployModal(p) },
       ...(p.source_type === "upload" ? [] : [{ label: "Open repository", icon: "git", action: () => openNew(p.repo_url) }]),
       { label: p.is_paused ? "Resume project" : "Pause project", icon: p.is_paused ? "play" : "pause", action: () => togglePause(p) },
       { sep: true },
@@ -1416,8 +1447,16 @@
     confirmModal({ title: a.is_free && !a.admin && (a.expires_at || a.blocked) ? "Delete your only free project?" : "Delete " + p.name, body: b, confirmLabel: "Delete project", danger: true,
       onConfirm: async () => { await Api.del("/api/projects/" + p.slug, { confirm: i.value.trim() }); toast("Project deleted"); go("#/projects"); } });
   }
+  // A program project (kova/reader.py): its links are read again and a new version is published.
+  async function readAgain(p) {
+    toast("Reading your project. This can take a minute.");
+    try { await Api.post("/api/project-reader/" + encodeURIComponent(p.slug) + "/refresh", {}); toast("Your project was read again and is being published.", "success"); K.render(); }
+    catch (e) { toast(e.message, "error"); }
+  }
+
   function openDeployModal(p) {
     if (p.access && p.access.blocked) { toast(p.access.reason || "Your free 24 hours have ended. Upgrade to continue.", "error"); return go("#/billing"); }
+    if (p.program) return readAgain(p);
     if (p.source_type === "upload") return openUploadModal(p);
     const b = el("div");
     const g = el("div", "field"); g.innerHTML = "<label>Branch</label>";
@@ -1461,7 +1500,7 @@
     body.append(k);
 
     const card = el("div", "card");
-    const head = el("div", "card-head", "<div><h3>Application</h3><p>" + esc(p.framework_name) + " · " + esc(p.source_type === "upload" ? "uploaded files" : (p.repo_full_name || p.repo_url) + " @ " + p.branch) + "</p></div><div class='actions'></div>");
+    const head = el("div", "card-head", "<div><h3>Application</h3><p>" + esc(p.framework_name) + " · " + esc(p.source_type === "upload" ? p.program ? "live project and GitHub repository" : "uploaded files" : (p.repo_full_name || p.repo_url) + " @ " + p.branch) + "</p></div><div class='actions'></div>");
     if (prod && prod.status === "ready") $(".actions", head).append(p.is_job ? K.btn("View results", { cls: "ghost sm", icon: "analytics", href: "#/projects/" + p.slug + "/results" }) : K.btn("Visit Live Site", { cls: "ghost sm", icon: "external", href: liveUrl(p) }));
     if (p.my_role !== "viewer") $(".actions", head).append(K.btn("Configuration", { cls: "ghost sm", icon: "settings", href: "#/projects/" + p.slug + "/settings" }));
     card.append(head);

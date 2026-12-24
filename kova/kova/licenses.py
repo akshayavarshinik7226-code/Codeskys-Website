@@ -189,6 +189,15 @@ def act(action):
     url, code = str(sent.get("url") or "").strip(), str(sent.get("code") or "").strip()
     if not url or len(url) > 300:
         return jsonify(error="Enter the full address of your project, for example https://my-project.example.com"), 422
+    github = ""
+    if action in ("check", "issue"):
+        from .reader import ReaderError, clean_github
+        if not str(sent.get("github") or "").strip():
+            return jsonify(error="Enter the GitHub repository of your project too, for example https://github.com/your-name/your-project"), 422
+        try:
+            github = clean_github(sent["github"])["url"]
+        except ReaderError as exc:
+            return jsonify(error=str(exc)), 422
     if action == "recover-finish" and not (len(code) == 4 and code.isdigit()):
         return jsonify(error="Enter the 4-digit code from the email."), 422
     if rate_limit(get_db(), f"license:{request.remote_addr}", limit=CALLS_PER_HOUR, per_seconds=3600):
@@ -212,6 +221,12 @@ def act(action):
         db.commit()
     if status >= 400:
         return jsonify(error=str((problem or {}).get("message") or UNAVAILABLE), code=(problem or {}).get("code")), status
+    if action == "issue":
+        from .reader import ReaderError, save_links
+        try:
+            save_links(get_db(), user["id"], url, github)          # New project fills both links in
+        except ReaderError:
+            pass
     if action == "check":
         return jsonify(ok=bool(data.get("ok")), message=data.get("message"),
                        lines=[{"text": str(x.get("text")), "ok": bool(x.get("ok"))} for x in data.get("lines") or []])

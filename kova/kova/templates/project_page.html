@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name }} · {{ p.name }}</title>
+<style>
+:root{--ink:#14213a;--muted:#5a6780;--line:#dde3ee;--soft:#f5f7fb;--accent:#1f4fd8;--good:#17704a}
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:#fff}
+main{max-width:960px;margin:0 auto;padding:56px 24px 72px}h1{font-size:clamp(30px,5vw,42px);line-height:1.15;letter-spacing:-.02em;margin:0 0 8px}
+h2{font-size:22px;margin:52px 0 6px;letter-spacing:-.01em}h3{font-size:16px;margin:0 0 6px}p{margin:0 0 12px;max-width:70ch}.muted{color:var(--muted)}.small{font-size:14px}
+.by{margin:0 0 20px;color:var(--muted)}.acts{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0 0}
+.btn{display:inline-block;padding:11px 18px;border-radius:8px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-weight:600}.btn.main{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn:focus-visible{outline:3px solid #9db7ff;outline-offset:2px}.tags{display:flex;gap:8px;flex-wrap:wrap;padding:0;margin:20px 0 0;list-style:none}.tags li{background:var(--soft);border-radius:6px;padding:4px 10px;font-size:14px}
+table{width:100%;border-collapse:collapse;margin-top:16px}td,th{text-align:left;padding:12px 12px 12px 0;border-top:1px solid var(--line);vertical-align:top}th{font-size:14px;color:var(--muted);font-weight:600;border-top:0}
+.ok{color:var(--good);font-weight:600}.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0 28px}@media(max-width:560px){.nums{grid-template-columns:repeat(2,1fr)}}.nums div{background:var(--soft);border-radius:10px;padding:14px 16px}
+.nums b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.nums span{font-size:14px;color:var(--muted)}.qa{border-top:1px solid var(--line);padding:20px 0}.qa p{white-space:pre-line;overflow-wrap:anywhere}.qa ul{margin:0;padding:0;list-style:none;font-size:14px;color:var(--muted)}
+footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body><main>
+<h1>{{ p.name }}</h1>
+<p class="by">{{ p.title }} · {{ name }}</p>
+<p>{{ p.summary }}</p>
+{% if license %}<p class="ok">Licensed by {{ p.publisher }}{% if license.id %} · {{ license.id }}{% endif %}</p>{% endif %}
+<div class="acts">{% if has_app %}<a class="btn main" href="app/">Open the application</a>{% endif %}<a class="btn" href="{{ live }}" target="_blank" rel="noopener">Visit the live project</a></div>
+
+<h2>Project overview</h2>
+<ul class="tags">{% for t in p.stack %}<li>{{ t }}</li>{% endfor %}</ul>
+
+<h2>Work completed</h2>
+{% set shown = work.capabilities|selectattr("state", "ne", "none")|list %}
+{% if shown or work.screens %}
+<p class="muted">{{ work.files }} source files written or changed{% if work.tests %}, {{ work.tests }} automated tests{% endif %}{% if work.screens %}, {{ work.screens|length }} screens{% endif %}.</p>
+{% if shown %}<table><thead><tr><th>Capability</th><th>What it does</th><th>Status</th></tr></thead><tbody>
+{% for c in shown %}<tr><td><b>{{ c.name }}</b></td><td>{{ c.summary }}</td><td>{% if c.state == "completed" %}<span class="ok">Completed</span>{% else %}In progress{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+{% if work.screens %}<p class="small muted" style="margin-top:14px">Screens: {{ work.screens|join(", ") }}</p>{% endif %}
+{% else %}<p class="muted">No completed work was found in the repository yet.</p>{% endif %}
+
+<h2>Live results</h2>
+{% if answers or metrics or runs %}<p class="muted">Read from the live project on {{ read_on }}{% if answered_on and answered_on != read_on %}; answers given on {{ answered_on }}{% endif %}.</p>{% endif %}
+{% if metrics %}<div class="nums">{% for m in metrics %}<div><b>{{ m.value }}</b><span>{{ m.label }}</span></div>{% endfor %}</div>{% endif %}
+{% for a in answers %}<div class="qa"><h3>{{ a.question }}</h3><p>{{ a.answer }}</p>
+{% if a.key_numbers %}<ul>{% for n in a.key_numbers %}<li>{{ n.label }}: {{ n.value }}</li>{% endfor %}</ul>{% endif %}
+{% if a.sources %}<ul><li>Sources: {{ a.sources|join("; ") }}</li></ul>{% endif %}</div>{% endfor %}
+{% for r in runs %}<div class="qa"><h3>{{ r.goal }}</h3>{% if r.report %}<p>{{ r.report }}</p>{% endif %}</div>{% endfor %}
+{% if missing %}<p class="muted small">{{ missing|length }} of {{ missing|length + answers|length }} business questions could not be answered by the live project yet.</p>{% endif %}
+{% if not answers and not metrics and not runs and not missing %}<p class="muted">The live project has no results to show yet.</p>{% endif %}
+<footer>The source code is in the owner's repository.{% if has_app %} The application view shows results saved from the live project on {{ read_on }}; new requests are made on the live project.{% endif %}</footer>
+</main></body></html>

@@ -49,7 +49,18 @@ class LicenseTests(AppTestCase):
         return p.start()
 
     def act(self, action, url=URL, client=None, **more):
+        if action in ("check", "issue"):
+            more.setdefault("github", "https://github.com/sam/my-project")
         return self.post(f"/api/license/{action}", {"url": url, **more}, client=client)
+
+    def test_the_repository_is_mandatory_and_kept_for_new_project(self):
+        hub = self.hub(Reply({"license_key": KEY, "license_id": "L-1"}))
+        for wrong in ("", "https://gitlab.com/sam/x", "not a link"):
+            self.assertEqual(self.act("issue", github=wrong).status_code, 422, wrong)
+        self.assertEqual(hub.call_count, 0)
+        self.assertEqual(self.act("issue", github="github.com/sam/my-project.git").status_code, 200)
+        self.assertNotIn("github", hub.call_args.kwargs["json"])
+        self.assertEqual([tuple(r) for r in self.db("SELECT live_url, github_url FROM project_links")], [(URL, "https://github.com/sam/my-project")])
 
     def test_page_opens_without_an_account_and_reveals_nothing(self):
         visitor = self.app.test_client()

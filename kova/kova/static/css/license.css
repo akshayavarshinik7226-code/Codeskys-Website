@@ -62,3 +62,6 @@
   .lic-form .btn { justify-content: center; }
   .lic-body { padding: 18px 16px; }
 }
+
+.lic-form.lic-two { flex-direction: column; align-items: stretch; }
+.lic-form.lic-two .btn { align-self: flex-start; }

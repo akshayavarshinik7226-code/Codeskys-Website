@@ -1,0 +1,217 @@
+{
+ "id": "cognix",
+ "name": "COGNIX",
+ "title": "Autonomous AI Intelligence Engine",
+ "publisher": "Fobes Skill Itech Pvt Ltd",
+ "summary": "An AI operations platform for a logistics company. Several AI agents plan the work, search company knowledge, analyse operational data and ask a person to approve important actions.",
+ "stack": [
+  "Python",
+  "FastAPI",
+  "LangGraph",
+  "Retrieval (RAG)",
+  "Vector database",
+  "Redis",
+  "React"
+ ],
+ "code_folder": "05_Starter_Code",
+ "signature": "backend/app/verify/routes.py",
+ "screens": "frontend/src/pages/",
+ "capabilities": [
+  {
+   "name": "Data foundation",
+   "summary": "Reference data layer and data quality profile",
+   "files": [
+    "backend/app/data/models.py",
+    "backend/app/data/loader.py",
+    "backend/app/data/profile.py"
+   ]
+  },
+  {
+   "name": "AI gateway",
+   "summary": "Model gateway with usage tracking and the first agent",
+   "files": [
+    "backend/app/llm/gateway.py",
+    "backend/app/llm/usage.py",
+    "backend/app/agents/ask.py"
+   ]
+  },
+  {
+   "name": "Knowledge search",
+   "summary": "Document indexing, retrieval and cited answers",
+   "files": [
+    "backend/app/knowledge/readers.py",
+    "backend/app/knowledge/chunker.py",
+    "backend/app/knowledge/embeddings.py",
+    "backend/app/knowledge/indexer.py",
+    "backend/app/knowledge/retriever.py",
+    "backend/app/agents/knowledge.py"
+   ]
+  },
+  {
+   "name": "Data analyst agent",
+   "summary": "Questions answered from operational data",
+   "files": [
+    "backend/app/tools/sql_tool.py",
+    "backend/app/agents/data_analyst.py"
+   ]
+  },
+  {
+   "name": "Multi-agent orchestration",
+   "summary": "Planner, supervisor and run history",
+   "files": [
+    "backend/app/agents/planner.py",
+    "backend/app/graph/state.py",
+    "backend/app/graph/supervisor.py",
+    "backend/app/graph/runner.py",
+    "backend/app/agents/reporter.py"
+   ]
+  },
+  {
+   "name": "Human approval",
+   "summary": "Approval levels and controlled actions",
+   "files": [
+    "backend/app/agents/approvals.py",
+    "backend/app/agents/action.py"
+   ]
+  },
+  {
+   "name": "Long-term memory",
+   "summary": "Session and case memory",
+   "files": [
+    "backend/app/memory/session.py",
+    "backend/app/memory/long_term.py"
+   ]
+  },
+  {
+   "name": "Business tools",
+   "summary": "Penalty calculation and dispatch desk integration",
+   "files": [
+    "backend/app/tools/penalty_calculator.py",
+    "backend/app/tools/dispatch_desk.py"
+   ]
+  },
+  {
+   "name": "Self-evaluation",
+   "summary": "Critic agent and correction loop",
+   "files": [
+    "backend/app/agents/critic.py"
+   ]
+  },
+  {
+   "name": "Performance dashboard",
+   "summary": "Agent, approval and branch metrics",
+   "files": [
+    "backend/app/analytics/metrics.py"
+   ]
+  },
+  {
+   "name": "Acceptance testing",
+   "summary": "Client acceptance scenarios",
+   "files": [
+    "backend/app/tools/acceptance_runner.py"
+   ]
+  },
+  {
+   "name": "Production security",
+   "summary": "Guardrails, sign-in, limits, health checks and backup",
+   "files": [
+    "backend/app/security/guardrails.py",
+    "backend/app/security/auth.py",
+    "backend/app/security/ratelimit.py",
+    "backend/app/health.py",
+    "backend/app/tools/backup.py"
+   ]
+  }
+ ],
+ "kit": {
+  "backend/app/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/agents/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/agents/action.py": "a100bd21f00a51e95fed9ac138fa473dee5cc6011b16934ae955d023584a5a9e",
+  "backend/app/agents/approvals.py": "e4ad862550c674cfb02a00496f91b40d9eb4d52f1dd12e1b22c3fb3dfc002380",
+  "backend/app/agents/ask.py": "83b8797c2a09c4d45ac75a75e2fd0fa39ba6de6783083f15dbe7510f792d6a4b",
+  "backend/app/agents/critic.py": "7ead6e2cf86cfd5224bf0550322f48284737bcf901dc33761a089108d00d695f",
+  "backend/app/agents/data_analyst.py": "945da543c73cb41ebbaa7374617697bd7daefc62c47ca787506c0cd062dda551",
+  "backend/app/agents/knowledge.py": "b5015709bbd30d5a390ed6894775ef253d17943ebbd6d30c4e08f9c924e8d1cd",
+  "backend/app/agents/planner.py": "a6f63a6832cff842b548a475cc3ed8e837d96bf42d683578831dd6beb866b843",
+  "backend/app/agents/registry.py": "67ea35086b75c9b58ba490ec4e7c0f2e46fcf1148ca16f9908d6e21a0e9dd16b",
+  "backend/app/agents/reporter.py": "1c46be519b113a343a72fc2b59ed8ad274598c292099c280348366aec0981a85",
+  "backend/app/agents/schemas.py": "b8581e402935c65a19f50a9e98699ddfdcdae41994d90a574849d539fbe58ca0",
+  "backend/app/analytics/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/analytics/metrics.py": "c2a00d15987c97872b243089f2c97dc0dc8a066b36cf978590cbc4e28680a537",
+  "backend/app/api/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/api/routes.py": "df374ab4bdc1284f60df71ec09fa8cfe94a06217d60650640a719f589008beb2",
+  "backend/app/config.py": "5ac087e27748617611c07fe768e5e27ae5932e365f3c6c01711f4acb90087119",
+  "backend/app/data/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/data/db.py": "0d199c363442f522598af28e9e5054aebccbc095a1f8119e8848f326ebd1fc8a",
+  "backend/app/data/loader.py": "17ac9bc2a5141d1e684054703422959f7da08f641e0fc98d1c32b50b70f8f3ed",
+  "backend/app/data/models.py": "bd0d5cc1d002166914d555e482b53bd88c68444aaee851369f2fd3cc0a772518",
+  "backend/app/data/profile.py": "69195b7d4079d69ba6c525cedf002d4f8341427ec9023ffb13778c071a863ce3",
+  "backend/app/graph/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/graph/runner.py": "9941dd37df3be410f948a87ed131d8458900236a113fcd4eb13b15cb922d1229",
+  "backend/app/graph/state.py": "f7f43b340f474df6a88be2691d3b6ec803bb5d93d6ec161051261a85ec5e315d",
+  "backend/app/graph/supervisor.py": "847737105e352cac8e6de080ecc45b7b303787628fecbf521fcb365fe9db52eb",
+  "backend/app/health.py": "6224a061045974e535649eefe42fe7fc5ae5dedc98a08be6cdf7a87d5d0bad5d",
+  "backend/app/hub/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/hub/cli.py": "0ee5e00c2373e6bebb07b5e3ec728d001fe5b859dac669480075ccdcebc646c9",
+  "backend/app/hub/client.py": "beabc20b98611fe96364c02eca12a720e4806dde1c2b44544536df1af15cd520",
+  "backend/app/hub/connect.py": "c018b22701579f4bc71d0537cdce13659b29ecdc73ed60190c061f20f141badb",
+  "backend/app/hub/final.py": "fef721803ee8470b8474b25ef60c6562e87dd315473d0f590770a91144665fa3",
+  "backend/app/hub/packs.py": "46d2732128f6d8f5128c0a86272146835073db822e27996ec36796000074633f",
+  "backend/app/hub/pull.py": "bb94f424f9d82fcd2c5a69df56df8007edbd7d1f37fc2a368f224610d3bedcb6",
+  "backend/app/hub/register.py": "194a9a64653a65c40ec90d32e09a2a2279b6fe01eadd6e4fa632ea376c8e4072",
+  "backend/app/hub/review.py": "fbeb5d0b8aae75f626bcf03590f053b02ecc390408b05e5c92631ab6c1df591f",
+  "backend/app/hub/sprint.py": "102ca2ea4b0b155aa5f69a9e1ad9dc39c2831d10e5ccea10bd27dd55918304dc",
+  "backend/app/hub/sync.py": "d601c7e8485a3d5d626dbcf5f134b8dd352972df780e377655e69575e97bba77",
+  "backend/app/knowledge/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/knowledge/chunker.py": "540e2855663fc29e5203e568a19c0e8dc208a9dcf75a14d21b4690f0c9cbbea2",
+  "backend/app/knowledge/embeddings.py": "9916a834a314b82a1e019f67190e0acbfc29c196c4011c63f12e6a427e7faeb2",
+  "backend/app/knowledge/indexer.py": "e7e6eabee6040aae1e27e602897e492839f730ae0902788c3d3ab9796e51dc3e",
+  "backend/app/knowledge/readers.py": "6a9fb7b06efd451ae1693f541cb328856238e7915b009da1319bca4eb8ab3a19",
+  "backend/app/knowledge/retriever.py": "d21b2d751cf4f1b49b0f023c1e3f87e2e1bc3ed8126e0d8166dfc340f6d582f9",
+  "backend/app/license/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/license/guard.py": "fb68f88443d43f3eadee3496c7f786299738bb2c976a5a13ce1bcda001095f04",
+  "backend/app/license/status.py": "5342658ab772a486291d9f8d59cd1feb112284f4facb8674de0d870c11a6e42a",
+  "backend/app/llm/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/llm/gateway.py": "72804787dc95baa6781f77f352d270f0c81f355b9e13b66672499913f0f7a73a",
+  "backend/app/llm/usage.py": "e814a3f9dd30d6f5483eb2335c45e7370e88b7338a03c8be4457bfe54da35816",
+  "backend/app/logging_setup.py": "594edab763fa8a1826ae0a863738664fcaec05d193e5be041892429897bcdb76",
+  "backend/app/main.py": "d1eb485680b5a3be929fc52c375a2c59f6f140b8bd9a44910bf44f966a3379f6",
+  "backend/app/memory/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/memory/long_term.py": "d912d80f6411c7bdb441f5f273deacc87771f110ae2a4e7d4ccac30f646614bb",
+  "backend/app/memory/session.py": "0bd2405eb26fac62387b940df39ef30c34ce60a24c31617a10a8c72389c2e364",
+  "backend/app/security/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/security/auth.py": "7207f8ce6d093f61d68ba22f0f7f9810755f805644eab37001d4443e9dd12aea",
+  "backend/app/security/guardrails.py": "bb095362170de81aae3eebffaa75236df2f8baa134691eae809c24f4243dabd3",
+  "backend/app/security/ratelimit.py": "6ab9e85ba9f6ca9a9f70955d4427dafdbb8b5020b3da32482ff170d21c3d488b",
+  "backend/app/tools/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/tools/acceptance_runner.py": "418c55998774e6a532ef336674423cbb66690da4f6c8ae00d9c17e39fa139258",
+  "backend/app/tools/backup.py": "216604d3523f4b5a192a735c57590fc6989e7e2e50cb1561270f19f99291d00e",
+  "backend/app/tools/bootstrap.py": "f4ee180586b4cb2195bf9430fe03107cfe8fa0f16fd17a8d154d8a06a6844d7d",
+  "backend/app/tools/check_config.py": "b1fdc4e0e4d19378a81c5f0ca24269622ad0f4213a887849e287052ba65dd62c",
+  "backend/app/tools/contacts.py": "9a4ff7a399a202d87027773a5e73d6ca153b5039b9798ef3f09e21112b0d1417",
+  "backend/app/tools/dispatch_desk.py": "b2ebd6d00ed4e5634e1e34963ee3e0ab26fd05b732e0f95185dacc6be9bfbe7a",
+  "backend/app/tools/penalty_calculator.py": "20087a81d12785308066f05564f6f152387e10610f7878c513521fad7f332fa3",
+  "backend/app/tools/sql_tool.py": "19997e491839078ce9025de3cffb50964efe869d4917c24f2a61cd7c5719cbec",
+  "backend/app/tools/test_summary.py": "24f10c0e463a16f9e2b4b2b807fcf5bfd570aa62742210b4b2c1a7d1854fb521",
+  "backend/app/verify/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/app/verify/results.py": "b041ae0f31e14aba8bcb7ad06922ca34e5e55820af7f130b85d5e9427ca90cf4",
+  "backend/app/verify/routes.py": "ee3426a885637bc802db6c95261bd3035811fec6c21d14396281a1fd75b54ff4",
+  "backend/tests/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/tests/integration/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/tests/quality/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/tests/test_starter.py": "ecc4be3e8fb00d38876c827e438907f15265d1af97297a1d4a27a713ee4ec7b7",
+  "backend/tests/unit/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "frontend/index.html": "1cf3e8204164081946584cefa6180b71743bbfdb6f03d6021b06a1d6d74b2508",
+  "frontend/src/App.jsx": "bc56ddf72a20c118d3108c135bd2e92ba7d23f65a1b2919731b8a0af2324f987",
+  "frontend/src/api/client.js": "3fc508ddcb73f53c9ad922b740aef6be3465f2d4a414d1ae07b014b3dc5c80bc",
+  "frontend/src/brand_tokens.css": "6b82fa56e14e5c462c53ad393446ed9bc1e60327610bc76138aa846ce883b65b",
+  "frontend/src/components/Layout.jsx": "61cd915eaec15b77b637941ca802498ce7e9427106a6a16032e49248cf4da9cc",
+  "frontend/src/components/LicenseFooter.jsx": "11a69c5330db36bf778b830ed9c2dfda0c0d2a1b1510ac147279f505bba80986",
+  "frontend/src/components/Status.jsx": "94be193f615f546eb35a1b38ad40f5fd104d96b02d99ba2378e888a59e72749b",
+  "frontend/src/main.jsx": "f8208273bb281cda42623980ca9a7e26cf584d504fc707772102f85d482c6598",
+  "frontend/src/pages/Home.jsx": "129f0d39325343b181c8135e51d2d80dab0ca8ada3876b0c826d3141ece822fe",
+  "frontend/src/styles.css": "29033aea4c719ba337b9d9e5568ed37ac113992f07ebaa54ae53383e30bc61c7",
+  "frontend/vite.config.js": "c4a0d688bae5e8e3fb08bf532b653d7984ab74afa75130ce8fa1336bf2c53196",
+  "services/dispatch_desk/app.py": "0d9bf2180804afaa8ef79379cfd594bc56b1973bc1074a04f3fc4f3a50bd735b"
+ }
+}

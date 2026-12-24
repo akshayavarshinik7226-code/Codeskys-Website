@@ -206,6 +206,7 @@ def _project_public(p, db=None, full=False):
     }
     out["app_state"] = p["app_state"] or None
     out["source"] = p["source_type"]
+    out["program"] = db.execute("SELECT 1 FROM project_reads WHERE project_id = ?", (p["id"],)).fetchone() is not None
     out["spa_fallback"] = bool(p["spa_fallback"])
     out["ttl_hours"] = p["ttl_hours"]
     from .teams import at_least, project_role

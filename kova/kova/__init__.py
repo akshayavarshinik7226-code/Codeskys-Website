@@ -85,6 +85,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .projectdata import bp as projectdata_bp
     from .infra import bp as infra_bp
     from .licenses import bp as licenses_bp
+    from .reader import bp as reader_bp
 
     for blueprint in (auth_bp, status_bp, pages_bp, projects_bp, account_bp, admin_bp, sites_bp,
                       providers_bp, webhooks_bp, forms_bp, billing_bp, tlsask_bp, uploads_bp, upi_bp,
@@ -92,7 +93,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                       functions_bp, monitor_bp, teams_bp, mfa_bp, siteperf_bp,
                       institutions_bp, entitlements_bp, pipelines_bp,
                       aigateway_bp, volumes_bp, mission_bp, pyjobs_bp, projectdata_bp, infra_bp,
-                      licenses_bp):
+                      licenses_bp, reader_bp):
         app.register_blueprint(blueprint)
     app.wsgi_app = VersionPrefix(app.wsgi_app)
 

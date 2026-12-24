@@ -20,7 +20,7 @@
     opts = opts || {};
     const mine = h("div");
     root.append(mine);
-    let url = opts.url || "", busy = false;
+    let url = opts.url || "", github = "", busy = false;
     const id = "lic-url", tabs = h("div", { class: "lic-tabs", role: "tablist", "aria-label": "Project license" }), body = h("div", { class: "lic-body", role: "tabpanel" });
     root.append(h("section", { class: "card lic" }, tabs, body));
 
@@ -30,20 +30,25 @@
       const out = h("div", { class: "lic-out", "aria-live": "polite" });
       const input = h("input", { class: "input", id, type: "text", inputmode: "url", autocomplete: "url", autocapitalize: "off", spellcheck: "false", placeholder: "https://my-project.example.com", maxlength: 300 });
       input.value = url;
-      const text = { get: ["Enter the address of your live project. We check the running project and its server connection, then issue your license key. One key works for up to 5 projects, once each project is verified.", "Get license"],
+      const repo = h("input", { class: "input", id: "lic-github", type: "text", inputmode: "url", autocapitalize: "off", spellcheck: "false", placeholder: "https://github.com/your-name/your-project", maxlength: 300 });
+      repo.value = github;
+      const text = { get: ["Enter your live project and its GitHub repository. We check the running project and its server connection, then issue your license key. One key works for up to 5 projects, once each project is verified.", "Get license"],
         verify: ["After you add the key to your project configuration and deploy again, verify that your live project carries it.", "Verify"],
         recover: ["Enter the address of your live project. We send a 4-digit code to the email address of your account, and the code creates a new key. Your running projects stay licensed.", "Send code"] }[view];
       const button = h("button", { class: "btn accent lg", type: "submit" }, text[1]);
-      const form = h("form", { class: "lic-form", novalidate: true }, h("div", { class: "field" }, h("label", { for: id }, "Project URL"), input), button);
+      const form = h("form", { class: "lic-form", novalidate: true }, h("div", { class: "field" }, h("label", { for: id }, view === "get" ? "Live project" : "Project URL"), input), view === "get" ? h("div", { class: "field" }, h("label", { for: "lic-github" }, "GitHub repository"), repo) : null, button);
+      if (view === "get") form.classList.add("lic-two");
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (busy) return;
         url = input.value.trim();
         if (!url) { out.replaceChildren(callout("bad", "alert", "Enter the address of your live project first.")); input.focus(); return; }
-        busy = true; button.disabled = input.disabled = true; button.textContent = view === "get" ? "Checking…" : view === "verify" ? "Verifying…" : "Sending…";
+        github = repo.value.trim();
+        if (view === "get" && !github) { out.replaceChildren(callout("bad", "alert", "Enter the GitHub repository of your project too.")); repo.focus(); return; }
+        busy = true; button.disabled = input.disabled = repo.disabled = true; button.textContent = view === "get" ? "Checking…" : view === "verify" ? "Verifying…" : "Sending…";
         try { await { get, verify, recover }[view](out); }
         catch (err) { out.append(callout("bad", "alert", err.message)); }
-        finally { busy = false; button.disabled = input.disabled = false; button.textContent = text[1]; }
+        finally { busy = false; button.disabled = input.disabled = repo.disabled = false; button.textContent = text[1]; }
       });
       body.replaceChildren(h("p", {}, text[0]), form, out);
     }
@@ -53,7 +58,7 @@
       out.replaceChildren(h("ul", { class: "lic-lines" }, ...rows));
       rows[0].className = "run";
       let d;
-      try { d = await window.Api.post("/api/license/check", { url }); } catch (e) { rows[0].className = ""; throw e; }
+      try { d = await window.Api.post("/api/license/check", { url, github }); } catch (e) { rows[0].className = ""; throw e; }
       for (let i = 0; i < rows.length; i++) {
         const line = (d.lines || [])[i] || { text: LINES[i], ok: false };
         rows[i].className = "run"; await wait(450);
@@ -69,7 +74,7 @@
             "Your live project has not contacted its server recently. Start it again and retry.", ""][step] || ""));
         return;
       }
-      const k = await window.Api.post("/api/license/issue", { url });
+      const k = await window.Api.post("/api/license/issue", { url, github });
       if (!k.existing) return showKey(out, k);
       const lost = h("button", { class: "btn", type: "button", onclick: () => open("recover") }, "I lost my key");
       out.append(callout("live", "check", "This project is ready for your license key", "You already have a key. The same key works for this project too."), steps(false),
