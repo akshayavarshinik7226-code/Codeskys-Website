@@ -1,14 +1,16 @@
-"""Project licenses: get a license key, verify it on the live website, replace a lost key.
+"""Project licenses: connect a live project, get its license key, check it, replace a lost key.
 
 One person has one license key for all projects, and the license is active while the person's plan here is active: when
-the plan ends the license stops, and after a renewal the same key works again. The account that verifies the first key
-holds the license; a new key (for a lost one) needs the 4-digit code sent to that account's email address.
+the plan ends the license stops, and after a renewal the same key works again. The steps of the page:
+check (the live project is detected) -> connect (Team Pass, server request code and the person's own secret key match) ->
+issue (the key, once). The project activates the license by itself when it starts with the key; "confirm" only shows it.
+A lost key is replaced with the secret key, or with a 4-digit code sent to the account's email address.
 
 Codeskys only passes the project's website address to the company's license server (the Hub), which checks the
 live website and decides everything. It works for a website on any host. Rules:
 
 * the shared secret (PORTAL_SECRET) stays on this server: it is never sent to a browser, logged or put in an error;
-* license keys are shown once and never stored, logged or written to the audit log here;
+* license keys, Team Passes, codes and secret keys are never stored, logged or written to the audit log here;
 * everything here needs a signed-in account. The license server gets the account's number, email address and plan end
   date, never a password or payment detail. The emailed code never reaches the browser or a log;
 * plan changes are sent to the license server every few minutes (sync_plans, run by the job worker);
@@ -25,7 +27,8 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import requests
-from flask import Blueprint, current_app, jsonify, render_template, request
+from flask import Blueprint, Response, current_app, jsonify, render_template, request
+from markupsafe import escape
 
 from .auth import current_user
 from .db import audit, get_db, utcnow
@@ -35,12 +38,13 @@ from .ratelimit import rate_limit
 bp = Blueprint("licenses", __name__)
 
 TIMEOUT = (10, 45)              # the license server waits up to 20 s for a sleeping free host to wake up
-CALLS_PER_HOUR = 300            # per visitor address; a whole college can share one address
+CALLS_PER_HOUR = 1500           # per visitor address; a whole college can share one address
 HEALTH_SECONDS = 60
 SYNC_SECONDS = 300              # how often plan changes are sent to the license server
 UNAVAILABLE = "The license service is not available right now. Please try again in a few minutes."
 BUSY = "Many licenses are being checked right now. Please try again in a minute."
-ACTIONS = {"check": "check", "issue": "issue", "confirm": "confirm", "recover": "recover/start", "recover-finish": "recover/finish"}
+ACTIONS = {"check": "check", "connect": "connect", "issue": "issue", "confirm": "confirm", "recover": "recover", "recover-code": "recover/start", "recover-finish": "recover/finish"}
+VARIABLES = ("team_pass", "server_code", "secret_key")
 _slots = threading.BoundedSemaphore(8)      # slow websites can never use up all of Codeskys' request threads
 _health: dict = {}
 _sync = {"at": 0.0}
@@ -200,12 +204,16 @@ def act(action):
             return jsonify(error=str(exc)), 422
     if action == "recover-finish" and not (len(code) == 4 and code.isdigit()):
         return jsonify(error="Enter the 4-digit code from the email."), 422
+    fields = VARIABLES if action == "connect" else ("secret_key",) if action == "recover" else ()
+    values = {k: str(sent.get(k) or "").strip() for k in fields}
+    if any(not v or len(v) > 100 for v in values.values()):
+        return jsonify(error="Enter your secret key." if action == "recover" else "Add all three variables first."), 422
     if rate_limit(get_db(), f"license:{request.remote_addr}", limit=CALLS_PER_HOUR, per_seconds=3600):
         return jsonify(error="Too many requests from your network. Please try again later."), 429
     if not _slots.acquire(blocking=False):
         return jsonify(error=BUSY, code="busy"), 503
     try:
-        body = {"url": url, "account": _account(user), **({"code": code} if code else {})}
+        body = {"url": url, "account": _account(user), **({"code": code} if action == "recover-finish" else {}), **values}
         status, data = _call("POST", f"/partner/{ACTIONS[action]}", body)
     except HubProblem as exc:
         return _unavailable(exc)
@@ -228,11 +236,14 @@ def act(action):
         except ReaderError:
             pass
     if action == "check":
-        return jsonify(ok=bool(data.get("ok")), message=data.get("message"),
+        return jsonify(ok=bool(data.get("ok")), message=data.get("message"), project=data.get("project"), server_task=data.get("server_task"),
+                       has_key=bool(data.get("has_key")), reachable=data.get("reachable") is not False,
                        lines=[{"text": str(x.get("text")), "ok": bool(x.get("ok"))} for x in data.get("lines") or []])
     if action == "confirm":
         return jsonify(ok=bool(data.get("ok")), message=data.get("message"), license_id=data.get("license_id"), until=_shown(user, data.get("until")))
-    if action == "recover":
+    if action == "connect":
+        return jsonify(ok=bool(data.get("ok")), variable=data.get("variable"), message=data.get("message"))
+    if action == "recover-code":
         return _send_code(data, user["email"])
     return jsonify(license_key=data.get("license_key"), license_id=data.get("license_id"), existing=bool(data.get("existing")))
 
@@ -247,3 +258,38 @@ def _send_code(data, email):
     except (mailer.MailNotConfigured, mailer.MailFailed):
         return jsonify(error="The email could not be sent right now. Please try again later.", code="mail"), 503
     return jsonify(sent=True, email=email, minutes=minutes)
+
+
+# ------------------------------------------------------------------ the public guide, also for AI assistants
+@bp.get("/help/license")
+def guide():
+    from . import license_guide
+    return render_template("license_guide.html", platform_name=current_app.config["PLATFORM_NAME"], **license_guide.view(_base()))
+
+
+@bp.get("/help/license.md")
+def guide_text():
+    from . import license_guide
+    return Response(license_guide.markdown(_base()), content_type="text/markdown; charset=utf-8")
+
+
+@bp.get("/llms.txt")
+def llms():
+    base = _base()
+    return Response(f"# {current_app.config['PLATFORM_NAME']}\n\n> Hosting for projects, and project licenses.\n\n## Guides\n\n"
+                    f"- [How to get your project license]({base}/help/license.md): complete steps, from the live project to the active license\n", content_type="text/plain; charset=utf-8")
+
+
+@bp.get("/robots.txt")
+def robots():
+    return Response(f"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /live/\n\nSitemap: {_base()}/sitemap.xml\n", content_type="text/plain; charset=utf-8")
+
+
+@bp.get("/sitemap.xml")
+def sitemap():
+    urls = "".join(f"<url><loc>{escape(_base() + p)}</loc></url>" for p in ("/", "/license", "/help/license"))
+    return Response(f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>', content_type="application/xml")
+
+
+def _base() -> str:
+    return current_app.config.get("PUBLIC_URL") or request.url_root.rstrip("/")

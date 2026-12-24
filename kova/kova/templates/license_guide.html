@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="{{ lead }}">
+  <title>{{ title }} · {{ platform_name }}</title>
+  <link rel="canonical" href="{{ canonical }}">
+  <link rel="alternate" type="text/markdown" href="/help/license.md">
+  <link rel="icon" href="{{ url_for('static', filename='images/favicon.ico') }}" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='images/favicon-32.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/apple-touch-icon.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/fonts.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/license.css') }}">
+</head>
+<body class="lic-page">
+<header class="lic-top">
+  <a class="brand" href="/"><span class="brand-mark"><img src="{{ url_for('static', filename='images/codeskys-mark.png') }}" alt=""></span><span>{{ platform_name }}</span></a>
+  <a class="btn" href="/license">Project license</a>
+</header>
+<main class="lic-main lic-guide">
+  <h1>{{ title }}</h1>
+  <p class="lic-lead">{{ lead }}</p>
+  <section class="card lic-ask">
+    <h2>Continue with an AI assistant</h2>
+    <div class="lic-acts">
+      <a class="btn accent lg" href="{{ ask_chatgpt }}" target="_blank" rel="noopener">Ask ChatGPT</a>
+      <a class="btn accent lg" href="{{ ask_claude }}" target="_blank" rel="noopener">Ask Claude</a>
+      <button class="btn lg" type="button" id="copy-guide" hidden>Copy guide for any AI</button>
+    </div>
+    <p>{{ warning }}</p>
+  </section>
+  {% for name, numbered, lines in sections %}<section>
+    <h2>{{ name }}</h2>
+    {% if numbered %}<ol>{% else %}<ul>{% endif %}
+      {% for line in lines %}<li>{{ line|safe }}</li>
+      {% endfor %}
+    {% if numbered %}</ol>{% else %}</ul>{% endif %}
+  </section>
+  {% endfor %}
+</main>
+<script src="{{ url_for('static', filename='js/license-guide.js') }}"></script>
+</body>
+</html>

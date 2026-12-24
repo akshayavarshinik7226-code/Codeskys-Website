@@ -169,7 +169,7 @@
   "backend/app/knowledge/readers.py": "6a9fb7b06efd451ae1693f541cb328856238e7915b009da1319bca4eb8ab3a19",
   "backend/app/knowledge/retriever.py": "d21b2d751cf4f1b49b0f023c1e3f87e2e1bc3ed8126e0d8166dfc340f6d582f9",
   "backend/app/license/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "backend/app/license/guard.py": "fb68f88443d43f3eadee3496c7f786299738bb2c976a5a13ce1bcda001095f04",
+  "backend/app/license/guard.py": "6a985300bc9bae5ca227b3bd14892400f3f017811066e3c9af217bc584a7a59f",
   "backend/app/license/status.py": "5342658ab772a486291d9f8d59cd1feb112284f4facb8674de0d870c11a6e42a",
   "backend/app/llm/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "backend/app/llm/gateway.py": "72804787dc95baa6781f77f352d270f0c81f355b9e13b66672499913f0f7a73a",
@@ -207,11 +207,11 @@
   "frontend/src/api/client.js": "3fc508ddcb73f53c9ad922b740aef6be3465f2d4a414d1ae07b014b3dc5c80bc",
   "frontend/src/brand_tokens.css": "6b82fa56e14e5c462c53ad393446ed9bc1e60327610bc76138aa846ce883b65b",
   "frontend/src/components/Layout.jsx": "61cd915eaec15b77b637941ca802498ce7e9427106a6a16032e49248cf4da9cc",
-  "frontend/src/components/LicenseFooter.jsx": "11a69c5330db36bf778b830ed9c2dfda0c0d2a1b1510ac147279f505bba80986",
+  "frontend/src/components/LicenseFooter.jsx": "ea7b3e7053ec9d97d18350a0fdfae80c41be8eba772a2dd96f21f8c54b8ba0b1",
   "frontend/src/components/Status.jsx": "94be193f615f546eb35a1b38ad40f5fd104d96b02d99ba2378e888a59e72749b",
   "frontend/src/main.jsx": "f8208273bb281cda42623980ca9a7e26cf584d504fc707772102f85d482c6598",
   "frontend/src/pages/Home.jsx": "129f0d39325343b181c8135e51d2d80dab0ca8ada3876b0c826d3141ece822fe",
-  "frontend/src/styles.css": "29033aea4c719ba337b9d9e5568ed37ac113992f07ebaa54ae53383e30bc61c7",
+  "frontend/src/styles.css": "e3ee1afa2e2d683fc7ec426b6181583e6ad6554c4753267165883e8c08c16ef8",
   "frontend/vite.config.js": "c4a0d688bae5e8e3fb08bf532b653d7984ab74afa75130ce8fa1336bf2c53196",
   "services/dispatch_desk/app.py": "0d9bf2180804afaa8ef79379cfd594bc56b1973bc1074a04f3fc4f3a50bd735b"
  }

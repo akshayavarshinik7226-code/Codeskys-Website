@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <meta name="description" content="Get or verify the license of your project, or replace a lost key. Works for a project on any hosting platform.">
+  <meta name="description" content="Get the license of your project, check it, or replace a lost key. Works for a project on any hosting platform.">
   <title>Project license · {{ platform_name }}</title>
   <link rel="icon" href="{{ url_for('static', filename='images/favicon.ico') }}" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='images/favicon-32.png') }}">
@@ -19,7 +19,7 @@
   <a class="btn" href="{{ '/' if signed_in else url_for('pages.login_page', next='/license') }}">{{ 'Open dashboard' if signed_in else 'Log in' }}</a>
 </header>
 <main class="lic-main">
-  <h1>Project license</h1>
+  <div class="lic-title"><h1>Project license</h1><a class="lic-help" href="/help/license">Get help from an AI assistant</a></div>
   <p class="lic-lead">A license confirms that a project was completed by its team member and is approved for publishing. Your project can be hosted on any platform.</p>
   {% if signed_in %}<div id="license"></div>{% else %}<section class="card lic lic-login">
     <h2>Log in to manage your license</h2>

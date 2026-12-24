@@ -91,6 +91,40 @@ class LicenseTests(AppTestCase):
         self.assertFalse(call.kwargs["allow_redirects"])       # the secret never follows a redirect to another address
         self.assertEqual(call.kwargs["json"], {"url": URL, "account": self.account})
 
+    def test_the_three_variables_are_passed_on_and_never_kept(self):
+        values = {"team_pass": "TP-PASS1234", "server_code": "QX7", "secret_key": "Abcd1234"}
+        m = self.hub(Reply({"ok": False, "variable": "SERVER_CODE", "message": "SERVER_CODE does not match"}), Reply({"ok": True}), Reply({"license_key": KEY}))
+        for name in values:
+            self.assertEqual(self.act("connect", **{**values, name: ""}).status_code, 422)
+        self.assertEqual(m.call_count, 0)
+        r = self.act("connect", **values).get_json()
+        self.assertEqual((r["ok"], r["variable"]), (False, "SERVER_CODE"))
+        self.assertTrue(self.act("connect", **values).get_json()["ok"])
+        self.assertEqual(m.call_args.kwargs["json"], {"url": URL, "account": self.account, **values})
+        self.assertEqual(self.act("recover").status_code, 422)
+        self.assertEqual(self.act("recover", secret_key="Abcd1234").get_json()["license_key"], KEY)
+        dump = "\n".join(str(tuple(row)) for t in ("audit_log", "project_links", "settings", "rate_limits") for row in self.db(f"SELECT * FROM {t}"))
+        for hidden in (*values.values(), KEY):
+            self.assertNotIn(hidden, dump)
+
+    def test_the_guide_is_public_and_readable_without_scripts(self):
+        visitor = self.app.test_client()
+        page, text = visitor.get("/help/license").get_data(as_text=True), visitor.get("/help/license.md")
+        self.assertEqual(text.content_type, "text/markdown; charset=utf-8")
+        for part in ("TEAM_PASS", "SERVER_CODE", "SECRET_KEY", "PROJECT_LICENSE_KEY", "Initialize project", "Save and connect"):
+            self.assertIn(part, page)
+            self.assertIn(part, text.get_data(as_text=True))
+        for link in ("https://chatgpt.com/?q=", "https://claude.ai/new?q="):
+            address = page.split('href="' + link)[1].split('"')[0]
+            self.assertLess(len(link + address), 2000)
+            self.assertIn("PROJECT_LICENSE_KEY", address)
+        self.assertNotIn("Hub", page.replace("GitHub", ""))
+        self.assertNotIn("{base}", page + text.get_data(as_text=True))
+        self.assertIn("/help/license.md", visitor.get("/llms.txt").get_data(as_text=True))
+        self.assertIn("Sitemap:", visitor.get("/robots.txt").get_data(as_text=True))
+        self.assertIn("/help/license</loc>", visitor.get("/sitemap.xml").get_data(as_text=True))
+        self.assertIn('href="/help/license"', visitor.get("/license").get_data(as_text=True))
+
     def test_keys_are_never_stored(self):
         self.hub(Reply({"license_key": KEY, "license_id": "LIC-1"}))
         r = self.act("issue")
@@ -103,7 +137,7 @@ class LicenseTests(AppTestCase):
 
     def test_lost_key_needs_the_emailed_code(self):
         m = self.hub(Reply({"code": "4821", "minutes": 10}), Reply({"license_key": KEY}))
-        r = self.act("recover")
+        r = self.act("recover-code")
         self.assertEqual(r.get_json(), {"sent": True, "email": STUDENT[0], "minutes": 10})
         self.assertNotIn("4821", r.get_data(as_text=True))
         mail = self.app.config["MAIL_OUTBOX"][-1]
@@ -123,7 +157,7 @@ class LicenseTests(AppTestCase):
     def test_email_problem_is_reported_without_the_code(self):
         self.hub(Reply({"code": "4821", "minutes": 10}))
         with mock.patch("kova.mailer.send_mail", side_effect=__import__("kova.mailer").mailer.MailFailed("x")):
-            r = self.act("recover")
+            r = self.act("recover-code")
         self.assertEqual(r.status_code, 503)
         self.assertNotIn("4821", r.get_data(as_text=True))
 
@@ -188,7 +222,7 @@ class LicenseTests(AppTestCase):
     def test_audit_records_the_person_and_the_result(self):
         self.login(STUDENT[0], STUDENT[2])
         self.hub(Reply({"error": {"code": "inactive", "message": "Your license is no longer active"}}, 403))
-        self.act("recover")
+        self.act("recover", secret_key="Abcd1234")
         conn = connect(self.app.config["DATABASE"])
         row = conn.execute("SELECT * FROM audit_log WHERE action = 'license.recover'").fetchone()
         conn.close()
