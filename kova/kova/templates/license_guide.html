@@ -20,26 +20,8 @@
   <a class="brand" href="/"><span class="brand-mark"><img src="{{ url_for('static', filename='images/codeskys-mark.png') }}" alt=""></span><span>{{ platform_name }}</span></a>
   <a class="btn" href="/license">Project license</a>
 </header>
-<main class="lic-main lic-guide">
-  <h1>{{ title }}</h1>
-  <p class="lic-lead">{{ lead }}</p>
-  <section class="card lic-ask">
-    <h2>Continue with an AI assistant</h2>
-    <div class="lic-acts">
-      <a class="btn accent lg" href="{{ ask_chatgpt }}" target="_blank" rel="noopener">Ask ChatGPT</a>
-      <a class="btn accent lg" href="{{ ask_claude }}" target="_blank" rel="noopener">Ask Claude</a>
-      <button class="btn lg" type="button" id="copy-guide" hidden>Copy guide for any AI</button>
-    </div>
-    <p>{{ warning }}</p>
-  </section>
-  {% for name, numbered, lines in sections %}<section>
-    <h2>{{ name }}</h2>
-    {% if numbered %}<ol>{% else %}<ul>{% endif %}
-      {% for line in lines %}<li>{{ line|safe }}</li>
-      {% endfor %}
-    {% if numbered %}</ol>{% else %}</ul>{% endif %}
-  </section>
-  {% endfor %}
+<main class="guide-main">
+{% include "_license_guide.html" %}
 </main>
 <script src="{{ url_for('static', filename='js/license-guide.js') }}"></script>
 </body>

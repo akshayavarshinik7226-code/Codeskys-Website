@@ -370,6 +370,7 @@
     dropdown($("#avatar-btn"), [
       { head: State.user.name, sub: State.user.email },
       { label: "Account settings", icon: "user", action: () => go("#/settings?s=account") },
+      { label: "AI Assistant", icon: "book", action: () => go("#/assistant") },
       { label: "API tokens", icon: "key", action: () => go("#/settings?s=tokens") },
       { label: document.documentElement.getAttribute("data-theme") === "dark" ? "Light theme" : "Dark theme", icon: "sun",
         action: () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark") },

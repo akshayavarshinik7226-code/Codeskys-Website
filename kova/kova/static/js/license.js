@@ -6,8 +6,8 @@
   const svg = window.Icons.svg;
   const PACE = window.LICENSE_PACE || 1;      // the automatic test runs faster
   const DETECT_SECONDS = 30, CONNECT_SECONDS = 75, WAKE_TRIES = 12;
-  const DETECT = ["Opening your live project", "Reading the project identity", "Checking the server connection", "Preparing the license request"];
-  const CONNECT = ["Opening a secure connection", "Confirming your Team Pass", "Confirming the server request code", "Checking the project connection", "Checking your live project again", "Issuing your license"];
+  const DETECT = ["Live project", "Project identity", "Server connection", "License request"];
+  const CONNECT = ["Secure connection", "Team Pass verification", "Server request code", "Project connection", "Live project validation", "License issuance"];
   const HELP = {
     TEAM_PASS: ["Enter your Team Pass", () => "The Team Pass you received for this project."],
     SERVER_CODE: ["Enter your server request code", (n) => "The server request code from Task " + n + "."],
@@ -49,17 +49,21 @@
       });
       return [f, out];
     }
-    /** A list of checks with a progress bar. to(i) moves on to check i; stop(i) marks it as not passed. */
-    function progress(title, time, texts) {
-      const bar = h("i"), note = h("span", {}, time), rows = texts.map((t) => h("li", {}, h("span", { class: "dot" }), t)), name = h("b", {}, title);
-      const el = card(h("header", { class: "lic-run" }, name, note), h("div", { class: "lic-bar" }, bar), h("ul", { class: "lic-checks" }, ...rows));
-      const mark = (i, cls, ic) => { rows[i].className = cls; rows[i].replaceChildren(ic ? icon(ic) : h("span", { class: "dot" }), texts[i]); };
-      return { el, note, name,
-        to(i) { rows.forEach((_, n) => { if (n < i) mark(n, "ok", "check"); }); if (i < rows.length) mark(i, "run"); bar.style.width = (100 * i / rows.length) + "%"; },
-        stop(i) { mark(i, "bad", "x"); } };
+    /** A run, like a deployment: each check with its state and its real duration. to(i) moves on to check i; stop(i) marks it as failed. */
+    function progress(title, badge, texts) {
+      const bar = h("i"), state = h("span", { class: "lic-badge run" }, badge), clock = h("span", { class: "lic-clock" }, "0s"), note = h("p", { class: "lic-note" }), began = Date.now(), at = [];
+      const rows = texts.map((t) => { const s = h("span", {}, "Queued"), d = h("time", {}, ""); return { li: h("li", {}, h("b", {}, t), s, d), s, d }; });
+      const el = card(h("header", { class: "lic-run" }, h("b", {}, title), state, clock), h("div", { class: "lic-bar" }, bar), h("ul", { class: "lic-checks" }, ...rows.map((x) => x.li)), note);
+      const secs = (ms) => { const n = Math.round(ms / 1000); return n < 60 ? n + "s" : Math.floor(n / 60) + "m " + (n % 60) + "s"; };
+      const tick = setInterval(() => { if (!el.isConnected && at.length) return clearInterval(tick); clock.textContent = secs(Date.now() - began); }, 500);
+      const mark = (i, cls, word) => { rows[i].li.className = cls; rows[i].s.textContent = word; if (cls !== "run") rows[i].d.textContent = secs((at[i + 1] || Date.now()) - (at[i] || began)); };
+      return { el, note,
+        to(i) { at[i] = Date.now(); rows.forEach((x, n) => { if (n < i && x.li.className !== "ok") mark(n, "ok", "Completed"); }); if (i < rows.length) mark(i, "run", "In progress"); bar.style.width = (100 * i / rows.length) + "%"; },
+        stop(i) { mark(i, "bad", "Failed"); state.className = "lic-badge bad"; state.textContent = "Failed"; clearInterval(tick); },
+        done(word) { clearInterval(tick); clock.textContent = secs(Date.now() - began); state.className = "lic-badge ok"; state.textContent = word; note.textContent = ""; } };
     }
     const projectCard = () => h("section", { class: "card lic lic-found" }, h("div", {}, h("b", {}, found.project || "Your project"), h("span", {}, url.replace(/^https?:\/\//, "")), h("span", {}, github.replace(/^https?:\/\//, ""))),
-      h("em", {}, icon("check"), "Project detected"));
+      h("em", { class: "lic-badge ok" }, "Project detected"));
 
     // ---------------------------------------------------------------- 1. the project
     function start(problem) {
@@ -72,18 +76,18 @@
         try { const u = new URL(url); url = u.origin + u.pathname.replace(/\/+$/, ""); } catch (_) { /* the server answers with the reason */ }
         await detect();
       });
-      show("Step 1 of 4: your project", card(f, out));
+      show("", card(f, out));
       if (problem) out.append(problem);
       foot.append("Already have a key? ", link("Check my license", () => check()), " or ", link("I lost my key", lost), ".");
     }
     async function detect() {
-      const list = progress("Initializing your project", "About 30 seconds", DETECT), mineRun = show("Step 1 of 4: your project", list.el), part = DETECT_SECONDS * 1000 / DETECT.length;
+      const list = progress("Project initialization", "Running", DETECT), mineRun = show("", list.el), part = DETECT_SECONDS * 1000 / DETECT.length;
       list.to(0);
       const ask = async () => {      // a free host may need a few minutes until the project is awake
         for (let i = 0; ; i++) {
           const d = await window.Api.post("/api/license/check", { url, github });
           if (d.ok || d.reachable || i >= WAKE_TRIES || run !== mineRun) return d;
-          list.note.textContent = "Your project is starting. This can take a few minutes.";
+          list.note.textContent = "Your project is starting on its hosting platform. This can take a few minutes.";
           await wait(8000);
         }
       };
@@ -91,7 +95,7 @@
       try { [d] = await Promise.all([ask(), wait(part)]); }
       catch (err) { if (run === mineRun) start(callout("warn", "alert", err.message)); return; }
       const bad = (d.lines || []).findIndex((l) => !l.ok);
-      list.note.textContent = "About 30 seconds";
+      list.note.textContent = "";
       for (let i = d.ok || bad > 0 ? 1 : 0; i < DETECT.length; i++) {
         if (run !== mineRun) return;
         if (!d.ok && i >= Math.min(bad < 0 ? 0 : bad, DETECT.length - 1)) {
@@ -110,16 +114,16 @@
 
     // ---------------------------------------------------------------- 2. the variables
     function variables(notice) {
-      const names = Object.keys(HELP), missing = names.filter((n) => !values[n]);
+      const names = (found.variables || []).filter((n) => HELP[n]), missing = names.filter((n) => !values[n]);
       const rows = names.map((n) => h("li", {}, h("code", {}, n), h("span", { class: values[n] ? "" : "none" }, values[n] ? "••••••••" : "Not added"), values[n] ? link("Edit", () => add(n)) : h("span")));
       const go = button("Save and connect", "accent lg", connect); go.disabled = missing.length > 0;
       const out = h("div", { class: "lic-out", "aria-live": "polite" }); if (notice) out.append(notice);
-      show("Step 2 of 4: connect your project", projectCard(), card(h("header", { class: "lic-vars" }, h("div", {}, h("h2", {}, "Variables"), h("p", {}, "Add these three variables to connect your project.")),
+      show("", projectCard(), card(h("header", { class: "lic-vars" }, h("div", {}, h("h2", {}, "Variables"), h("p", {}, "Fetched " + names.length + " variables from your project server.")),
         missing.length ? button("Add variable", "", () => add(missing[0])) : null), h("ul", { class: "lic-list" }, ...rows), out, go));
       return { go, out };
     }
     function add(name) {
-      const type = h("select", { class: "select", id: "lic-type" }, ...Object.keys(HELP).map((n) => h("option", { value: n }, n))), hint = h("p", { class: "hint" }), problem = h("p", { class: "lic-wrong", role: "alert" });
+      const type = h("select", { class: "select", id: "lic-type" }, ...(found.variables || []).filter((n) => HELP[n]).map((n) => h("option", { value: n }, n))), hint = h("p", { class: "hint" }), problem = h("p", { class: "lic-wrong", role: "alert" });
       const value = text("lic-value", "", "", { maxlength: 100 });
       type.value = name;
       const tell = () => { value.placeholder = HELP[type.value][0]; hint.textContent = HELP[type.value][1](found.server_task || 13, found.has_key); problem.textContent = ""; };
@@ -153,9 +157,9 @@
 
     // ---------------------------------------------------------------- 3. the connection, 4. the key
     async function connection() {
-      const list = progress("Server connection is running", "1 to 2 minutes", CONNECT), keep = h("p", { class: "lic-keep" }, "Please keep this page open. Your license key appears here when the connection is complete.");
-      list.el.append(keep);
-      const now = show("Step 3 of 4: server connection", projectCard(), list.el), part = CONNECT_SECONDS * 1000 / CONNECT.length;
+      const list = progress("Server connection", "Running", CONNECT);
+      list.note.textContent = "Keep this page open. Your license key is issued when the connection is complete.";
+      const now = show("", projectCard(), list.el), part = CONNECT_SECONDS * 1000 / CONNECT.length;
       for (let i = 0; i < 4; i++) { list.to(i); await wait(part); if (run !== now) return; }
       list.to(4);
       let k;
@@ -163,8 +167,7 @@
       catch (err) { if (run === now) variables(callout("warn", "alert", "The server connection stopped.", err.message)); return; }
       if (run !== now) return;
       list.to(5); await wait(part);
-      list.to(6); list.el.classList.add("done"); list.name.textContent = "Server connected"; list.note.textContent = "Complete"; keep.remove(); values = {};
-      step.textContent = "Step 4 of 4: license key";
+      list.to(6); list.el.classList.add("done"); list.done("Connected"); values = {};
       body.append(k.existing ? card(h("h2", {}, "Your project is connected"), h("p", { class: "lic-say" }, "You already have a license key. Use the same key for this project."), steps(), h("div", { class: "lic-acts" }, button("Check my license", "accent lg", () => check(true)), button("I lost my key", "lg", lost)))
         : keyCard(k));
       body.lastChild.scrollIntoView({ block: "nearest" });
@@ -191,7 +194,7 @@
         let d;
         try { d = await window.Api.post("/api/license/confirm", { url }); }
         catch (err) { o.replaceChildren(callout("warn", "alert", err.message, err.message === "Project validation incomplete" ? "Check that PROJECT_LICENSE_KEY is saved on your hosting platform and that the project was deployed again. Then try once more." : "")); return; }
-        show("Complete", card(callout("live", "check", "License active.", "Your live project carries a valid license and can be shared with employers."),
+        show("", card(callout("live", "check", "License active.", "Your live project carries a valid license and can be shared with employers."),
           h("dl", { class: "lic-facts" }, h("dt", {}, "License ID"), h("dd", {}, d.license_id || ""), d.until ? h("dt", {}, "Active until") : null, d.until ? h("dd", {}, day(d.until)) : null),
           h("p", { class: "lic-say" }, "If the notice is still visible in your project, restart it once."), h("a", { class: "btn accent lg", href: "/#/new" }, "Create project page")));
         showMine();
@@ -247,14 +250,13 @@
     return;
   }
   const K = window.Codeskys;
-  const help = () => h("a", { class: "lic-help", href: "/help/license", target: "_blank", rel: "noopener" }, "Get help from an AI assistant");
   // In the main menu too: a person without a project here can still get the license of a project hosted anywhere.
   K.route("license", async () => {
     K.setNav("license"); K.setCrumbs([{ label: "License" }]);
     let links = [];
     try { links = JSON.parse(sessionStorage.getItem("codeskys-license") || "[]"); sessionStorage.removeItem("codeskys-license"); } catch (_) {}
     const host = K.el("div");
-    K.setView(K.view(K.pageHead("Project license", "Get the license of your project, check it, or replace a lost key. Your project can be hosted on any platform."), help(), host));
+    K.setView(K.view(K.pageHead("Project license", "Get the license of your project, check it, or replace a lost key. Your project can be hosted on any platform."), host));
     mount(host, { url: links[0] || "", github: links[1] || "" });
   });
   K.route("projects/:slug/license", (a) => K.projectShell(a.slug, "license", async (p, body) => {
@@ -262,7 +264,14 @@
     const address = !live ? "" : p.primary_domain ? "https://" + p.primary_domain : new URL(p.live_url, location.origin).href;
     body.append(K.el("div", "", "<h2 style='margin:0 0 6px'>Project license</h2><p class='muted' style='margin:0;max-width:62ch'>Get the license of this project, check it, or replace a lost key. " +
       (address ? "The address below is this project's live link; you can also enter another one." : "Deploy the project first, or enter the address where it is live.") + "</p>"));
-    const host = K.el("div"); body.append(help(), host);
+    const host = K.el("div"); body.append(host);
     mount(host, { url: address, envHref: "#/projects/" + p.slug + "/env" });
   }));
+  // Account menu > AI Assistant: the public guide, inside the application
+  K.route("assistant", async () => {
+    K.setNav(""); K.setCrumbs([{ label: "AI Assistant" }]);
+    const host = K.el("div", "guide-host"); K.setView(K.view(host));
+    try { host.innerHTML = await (await fetch("/help/license?part=1")).text(); window.LicenseGuide(host); }
+    catch (_) { host.textContent = "The guide could not be loaded. Please try again."; }
+  });
 })();

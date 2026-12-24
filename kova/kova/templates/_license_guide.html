@@ -1,0 +1,27 @@
+<div class="guide">
+  <article>
+    <header class="guide-head">
+      <h1>{{ title }}</h1>
+      <p>{{ lead }}</p>
+      <div class="guide-actions">
+        <a class="btn sm" href="{{ ask_chatgpt }}" target="_blank" rel="noopener">Open in ChatGPT</a>
+        <a class="btn sm" href="{{ ask_claude }}" target="_blank" rel="noopener">Open in Claude</a>
+        <button class="btn sm" type="button" id="copy-guide" hidden>Copy page</button>
+      </div>
+      <p class="guide-note">{{ warning }}</p>
+    </header>
+    {% for id, name, kind, rows in sections %}<section id="guide-{{ id }}">
+      <h2>{{ name }}</h2>
+      {% if kind == "table" %}<div class="guide-table"><table>
+        <thead><tr>{% for c in rows[0] %}<th scope="col">{{ c|safe }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in rows[1:] %}<tr>{% for c in r %}<td>{{ c|safe }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>{% elif kind == "steps" %}<ol>{% for r in rows %}<li>{{ r|safe }}</li>{% endfor %}</ol>{% else %}<ul>{% for r in rows %}<li>{{ r|safe }}</li>{% endfor %}</ul>{% endif %}
+    </section>
+    {% endfor %}
+  </article>
+  <nav class="guide-toc" aria-label="On this page">
+    <b>On this page</b>
+    {% for id, name, kind, rows in sections %}<a href="#guide-{{ id }}">{{ name }}</a>
+    {% endfor %}
+  </nav>
+</div>

@@ -16,10 +16,10 @@
 <body class="lic-page">
 <header class="lic-top">
   <a class="brand" href="/"><span class="brand-mark"><img src="{{ url_for('static', filename='images/codeskys-mark.png') }}" alt=""></span><span>{{ platform_name }}</span></a>
-  <a class="btn" href="{{ '/' if signed_in else url_for('pages.login_page', next='/license') }}">{{ 'Open dashboard' if signed_in else 'Log in' }}</a>
+  <span class="lic-top-links"><a href="/help/license">AI Assistant</a><a class="btn" href="{{ '/' if signed_in else url_for('pages.login_page', next='/license') }}">{{ 'Open dashboard' if signed_in else 'Log in' }}</a></span>
 </header>
 <main class="lic-main">
-  <div class="lic-title"><h1>Project license</h1><a class="lic-help" href="/help/license">Get help from an AI assistant</a></div>
+  <h1>Project license</h1>
   <p class="lic-lead">A license confirms that a project was completed by its team member and is approved for publishing. Your project can be hosted on any platform.</p>
   {% if signed_in %}<div id="license"></div>{% else %}<section class="card lic lic-login">
     <h2>Log in to manage your license</h2>

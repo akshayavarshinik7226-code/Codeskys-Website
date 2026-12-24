@@ -237,6 +237,7 @@ def act(action):
             pass
     if action == "check":
         return jsonify(ok=bool(data.get("ok")), message=data.get("message"), project=data.get("project"), server_task=data.get("server_task"),
+                       variables=[v.upper() for v in VARIABLES] if data.get("ok") else [],
                        has_key=bool(data.get("has_key")), reachable=data.get("reachable") is not False,
                        lines=[{"text": str(x.get("text")), "ok": bool(x.get("ok"))} for x in data.get("lines") or []])
     if action == "confirm":
@@ -264,7 +265,7 @@ def _send_code(data, email):
 @bp.get("/help/license")
 def guide():
     from . import license_guide
-    return render_template("license_guide.html", platform_name=current_app.config["PLATFORM_NAME"], **license_guide.view(_base()))
+    return render_template("_license_guide.html" if request.args.get("part") else "license_guide.html", platform_name=current_app.config["PLATFORM_NAME"], **license_guide.view(_base()))
 
 
 @bp.get("/help/license.md")

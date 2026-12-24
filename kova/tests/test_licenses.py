@@ -111,7 +111,7 @@ class LicenseTests(AppTestCase):
         visitor = self.app.test_client()
         page, text = visitor.get("/help/license").get_data(as_text=True), visitor.get("/help/license.md")
         self.assertEqual(text.content_type, "text/markdown; charset=utf-8")
-        for part in ("TEAM_PASS", "SERVER_CODE", "SECRET_KEY", "PROJECT_LICENSE_KEY", "Initialize project", "Save and connect"):
+        for part in ("TEAM_PASS", "SERVER_CODE", "SECRET_KEY", "PROJECT_LICENSE_KEY", "Initialize project", "Save and connect", "Troubleshooting"):
             self.assertIn(part, page)
             self.assertIn(part, text.get_data(as_text=True))
         for link in ("https://chatgpt.com/?q=", "https://claude.ai/new?q="):
@@ -124,6 +124,10 @@ class LicenseTests(AppTestCase):
         self.assertIn("Sitemap:", visitor.get("/robots.txt").get_data(as_text=True))
         self.assertIn("/help/license</loc>", visitor.get("/sitemap.xml").get_data(as_text=True))
         self.assertIn('href="/help/license"', visitor.get("/license").get_data(as_text=True))
+        part = visitor.get("/help/license?part=1").get_data(as_text=True)              # inside the application: Account menu > AI Assistant
+        self.assertIn('id="copy-guide"', part)
+        self.assertNotIn("<html", part)
+        self.assertIn('label: "AI Assistant"', self.client.get("/static/js/app.js").get_data(as_text=True))
 
     def test_keys_are_never_stored(self):
         self.hub(Reply({"license_key": KEY, "license_id": "LIC-1"}))
