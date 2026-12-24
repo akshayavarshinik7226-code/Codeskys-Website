@@ -65,6 +65,8 @@ class ReaderTests(AppTestCase):
         p = mock.patch.object(reader, "licensed_projects", side_effect=lambda user: self.licensed)
         p.start(); self.addCleanup(p.stop)
         self.login(STUDENT[0], STUDENT[2])
+        p = mock.patch.object(reader, "github_token", side_effect=lambda db, user: "token" if user["role"] != "admin" else None)
+        p.start(); self.addCleanup(p.stop)
 
     def github(self, path, token, **kw):
         r = mock.Mock(status_code=200)
@@ -93,7 +95,7 @@ class ReaderTests(AppTestCase):
 
     def test_live_address_and_repository_are_recognised(self):
         d = self.post("/api/project-reader/inspect", {"url": self.live}).get_json()
-        self.assertTrue(d["known"]); self.assertEqual(d["project"]["name"], "COGNIX"); self.assertFalse(d["github_connected"])
+        self.assertTrue(d["known"]); self.assertEqual(d["project"]["name"], "COGNIX"); self.assertTrue(d["github_connected"])
         self.assertTrue(self.post("/api/project-reader/inspect", {"url": "https://github.com/sam/cognix-sam"}).get_json()["known"])
 
     def test_other_projects_continue_with_the_normal_deployment(self):
@@ -148,9 +150,20 @@ class ReaderTests(AppTestCase):
         self.meta = {"default_branch": "main", "permissions": {"push": False}}
         r = self.create(); self.assertEqual((r.status_code, r.get_json()["code"]), (403, "github"))
         self.meta = None
-        self.assertEqual(self.create().status_code, 409)
+        r = self.create(); self.assertEqual((r.status_code, r.get_json()["code"]), (409, "github"))
+        self.app.config["GITHUB_APP_SLUG"] = "codeskys-reader"
+        r = self.create(); self.assertEqual((r.status_code, r.get_json()["code"]), (409, "github_access"))
         conn = connect(self.app.config["DATABASE"])
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0], 0); conn.close()
+
+    def test_the_owner_is_recognised_with_a_read_only_token(self):
+        from kova.providers import store_account
+        self.meta = {"default_branch": "main", "permissions": {"push": False}, "owner": {"login": "Sam"}}
+        self.assertEqual(self.create().status_code, 403)                       # no connected account
+        with self.app.app_context():
+            conn = connect(self.app.config["DATABASE"])
+            store_account(conn, self.student_id, "github", {"id": 7, "username": "sam", "name": "Sam"}, "token"); conn.close()
+        self.assertEqual(self.create().status_code, 201)
 
     def test_both_links_are_needed_and_kept(self):
         self.assertEqual(self.create(github_url="").status_code, 422)

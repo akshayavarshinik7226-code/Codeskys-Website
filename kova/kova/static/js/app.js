@@ -1181,7 +1181,10 @@
         try {
           const r = await Api.post("/api/project-reader/create", { live_url: live.value.trim(), github_url: github.value.trim() });
           go("#/projects/" + r.project.slug);
-        } catch (e) { out.append(el("div", "callout bad", svg("alert") + "<div>" + esc(e.message) + "</div>")); }
+        } catch (e) {
+          const link = e.message.includes("read-only access") && seen.github_access_url ? " <a class='link' target='_blank' rel='noopener' href='" + esc(seen.github_access_url) + "'>Give access on GitHub</a>" : "";
+          out.append(el("div", "callout bad", svg("alert") + "<div>" + esc(e.message) + link + "</div>"));
+        }
         finally { unspin(run); }
       } });
       run.style.justifySelf = "start"; box.append(run, out);

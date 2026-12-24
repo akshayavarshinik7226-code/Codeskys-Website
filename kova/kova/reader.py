@@ -305,10 +305,19 @@ def clean_github(url: str) -> dict:
     return {"full_name": repo["full_name"], "url": "https://github.com/" + repo["full_name"]}
 
 
-def read_repository(full_name: str, token, must_own: bool = True) -> dict:
-    """{path: bytes} of the source files of the default branch. Only the owner or a collaborator with write access."""
+def install_url() -> str:
+    """Where a person lets the read-only Codeskys GitHub App read one private repository."""
+    slug = current_app.config.get("GITHUB_APP_SLUG") or ""
+    return f"https://github.com/apps/{slug}/installations/new" if re.fullmatch(r"[a-z0-9-]{1,100}", slug) else ""
+
+
+def read_repository(full_name: str, token, username: str = "", must_own: bool = True) -> dict:
+    """{path: bytes} of the source files of the default branch. Only the owner or a collaborator with write access.
+    A read-only GitHub App token may report no write access for the owner, so the owner's name counts too."""
     r = _github("/repos/" + full_name, token)
     if r.status_code in (401, 403, 404):
+        if token and install_url():
+            raise ReaderError("Codeskys cannot open this repository yet. Give it read-only access to this one repository on GitHub, then try again.", 409, "github_access")
         raise ReaderError("Codeskys cannot open this GitHub repository. Connect the GitHub account that owns it, then try again.", 409, "github")
     try:
         meta = r.json()
@@ -316,7 +325,8 @@ def read_repository(full_name: str, token, must_own: bool = True) -> dict:
         meta = None
     if r.status_code != 200 or not isinstance(meta, dict):
         raise ReaderError("GitHub did not answer. Please try again in a minute.", 503)
-    if must_own and not (meta.get("permissions") or {}).get("push"):
+    owner = str((meta.get("owner") or {}).get("login") or "").lower()
+    if must_own and not (token and (owner and owner == username.lower() or (meta.get("permissions") or {}).get("push"))):
         raise ReaderError("This GitHub repository does not belong to your connected GitHub account.", 403, "github")
     r = _github(f"/repos/{full_name}/tarball/{quote(str(meta.get('default_branch') or 'main'), safe='')}", token, stream=True)
     if r.status_code != 200:
@@ -463,7 +473,9 @@ def read_project(db, user, slug: str, name: str, live_url: str, github_url: str)
     lic = license_for(user, origin)
     if lic is None and not admin:
         raise ReaderError("This live project is not licensed to your account yet. Get and verify its license first, then create the project here.", 403, "license")
-    files = read_repository(repo["full_name"], github_token(db, user), must_own=not admin)
+    from .providers import account_for
+    account = account_for(db, user["id"], "github")
+    files = read_repository(repo["full_name"], github_token(db, user), account["username"] if account else "", must_own=not admin)
     work = compare(profile, files)
     results, saved, front = read_results(site), read_saved_data(site), read_front_end(site)
     read_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -543,7 +555,7 @@ def inspect():
     if profile is None:
         return jsonify(known=False, repository=is_repo)
     return jsonify(known=True, project={"id": profile["id"], "name": profile["name"], "title": profile["title"]}, live_url=live, github_url=github,
-                   github_connected=github_token(db, user) is not None)
+                   github_connected=github_token(db, user) is not None, github_access_url=install_url())
 
 
 def _read_guarded(db, user, *args):

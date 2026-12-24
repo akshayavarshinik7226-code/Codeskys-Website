@@ -137,6 +137,8 @@ def build_config() -> dict:
         "GITHUB_CLIENT_ID": os.environ.get("GITHUB_CLIENT_ID", "").strip(),
         "GITHUB_CLIENT_SECRET": _file_or_env("GITHUB_CLIENT_SECRET"),
         "GITHUB_OAUTH_SCOPE": os.environ.get("KOVA_GITHUB_OAUTH_SCOPE", "").strip(),
+        # The public name of the read-only GitHub App (github.com/apps/<slug>), for private program repositories (kova/reader.py).
+        "GITHUB_APP_SLUG": os.environ.get("GITHUB_APP_SLUG", "").strip().lower(),
         "GITLAB_CLIENT_ID": os.environ.get("GITLAB_CLIENT_ID", "").strip(),
         "GITLAB_CLIENT_SECRET": _file_or_env("GITLAB_CLIENT_SECRET"),
         "PUBLIC_URL": os.environ.get("KOVA_PUBLIC_URL", "").strip().rstrip("/"),
